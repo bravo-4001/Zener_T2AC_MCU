@@ -27,6 +27,7 @@
 #include "esp_event.h"
 #include <stdint.h>
 #include <stdbool.h>
+#include <math.h>
 
 #include "../components/canLib/canFunction.h"
 #include "../components/BLE/bleFunction.h"
@@ -78,7 +79,7 @@
 // ---------- thresholds (example, can adjust to IEC spec) ----------
 #define GRID_VOLTAGE_MIN    180.0f   // volts
 #define GRID_VOLTAGE_MAX    280.0f
-#define GRID_CURRENT_MAX    32.0f    // amps
+//#define GRID_CURRENT_MAX    32.0f    // amps
 #define NE_VOLTAGE_MAX      10.0f    // volts
 #define RCMU_CURRENT_MAX    30.0f    // mA
 
@@ -103,6 +104,20 @@ extern uint8_t rfid_swipe_count_core0;
 extern uint8_t rfid_swipe_count_ipc;
 extern bool rfidTagConfiguration1ON ;
 extern bool rfidTagConfiguration2ON ;
+extern uint8_t rfidActive;
+extern uint8_t rfidActiveIPC;
+extern uint8_t rfidActiveCore1;
+
+extern uint8_t canStatusCore0;
+extern uint8_t canStatusIPC;
+
+//Extern Variables for Unavailability 
+extern bool determineChargerMode ; //Default Offline 
+extern bool availabilitySetByServer;
+extern bool localListPresent ;
+extern bool InternetConnectionStatus ;
+extern bool webSocketConnectionStatus ;
+
 //Enums Definition
 typedef uint8_t faultStatusEnum;
 enum{
@@ -285,6 +300,16 @@ enum {
     ethLinkDownDetected = 104             // Ethernet cable unplugged or network down
 };
 
+// RFID ACTIVE ENUMS Defintion
+typedef uint8_t rfidActiveEnum;
+enum{
+    INACTIVE = 1,
+    ACTIVE_WITH_CONFIGURATION_1,
+    ACTIVE_WITH_CONFIGURATION_2,
+    ACTIVE_WITH_CONNECTOR_STATUS
+};
+
+
 // Macro for WiFi Service
 #define DISABLE 1
 #define ENABLE  2
@@ -350,12 +375,16 @@ typedef struct
   uint8_t ftcSettingFlagDone; // Flag to indicate if first-time configuration is done
 }firstTimeData_t;
 extern firstTimeData_t firstTimeConfigData;
+extern firstTimeData_t firstTimeConfigDataIPC;
+extern firstTimeData_t firstTimeConfigDataCore1;
 
 //Structure for Security Setting from BLE 
 typedef struct {
     char offline_pin[40]; // Pin for offline mode
     statusEnum ftuMode; // FTU mode status
     chargerModeEnum chargerMode; // Charger mode (Offline/Online)
+    statusEnum neVoltageFaultEnabled;
+    statusEnum rcmuFaultEnabled;
 } securityConfig_t;
 extern securityConfig_t securitySetting;
 
@@ -373,10 +402,10 @@ typedef struct{
     uint8_t gun_per_phase_current;
     uint8_t authenticationFlag; 
     uint8_t evse_state;
-}chargerConfiguration_t;
-extern chargerConfiguration_t chargerConfiguration;
-extern chargerConfiguration_t chargerConfigurationIPC;
-extern chargerConfiguration_t chargerConfigurationCore1;
+}connectorConfiguration_t;
+extern connectorConfiguration_t connectorConfiguration;
+extern connectorConfiguration_t connectorConfigurationIPC;
+extern connectorConfiguration_t connectorConfigurationCore1;
 
 typedef struct {
     uint8_t rfidNo;
@@ -388,6 +417,8 @@ extern rfid_struct_t rfid_ipc;
 typedef struct{
     char gunACurrent[8]; 
     char gunBCurrent[8];
+    char gunAPower[8];
+    char gunBPower[8];
 }limitConfig_t;
 extern limitConfig_t limitConfigData;
 

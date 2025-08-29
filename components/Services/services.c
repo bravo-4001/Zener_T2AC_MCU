@@ -798,15 +798,15 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
 
                             //Authentication Flag would be set to 1 if FTU Mode is enabled
                             if (securitySetting.ftuMode == ENABLED) {
-                                chargerConfiguration.authenticationFlag = 1; // Enable authentication
-                                save_config_to_nvs();
+                                connectorConfiguration.authenticationFlag = 1; // Enable authentication
+                                //save_config_to_nvs();
                                 ESP_LOGI(SECURITY_TAG, "Authentication enabled for conn_handle=%d", conn_handle);
                             }
                             else if (securitySetting.ftuMode == DISABLED)
                             {
-                                chargerConfiguration.authenticationFlag = 0; // Disable authentication
+                                connectorConfiguration.authenticationFlag = 0; // Disable authentication
                                 ESP_LOGE("AUTH_DEBUG", "In SERVICES authontication flag is zero\n");
-                                save_config_to_nvs();
+                                //save_config_to_nvs();
                                 ESP_LOGI(SECURITY_TAG, "Authentication Disabled for conn_handle=%d", conn_handle);
                             }
 
@@ -903,8 +903,8 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                                 ESP_LOGE(RFID_TAG,"Received RFID CASE FAILED");
                                 goto rfid_failure;
                             }
-                            ESP_LOGI(RFID_TAG, "Parsed rfidNo_len = %d", rfidNo_len);
                             rfid_data.rfidNo = ctxt->om->om_data[index1++];
+                            ESP_LOGI(RFID_TAG, "Parsed rfidNo %d", rfid_data.rfidNo);
                             index1++;
 
                             if(rfid_data.rfidNo == 1)

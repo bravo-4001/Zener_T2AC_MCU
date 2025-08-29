@@ -215,7 +215,7 @@ void load_config_from_nvs(void)
     if (err != ESP_OK) return;
 
     //Meter Type 
-    nvs_get_u8(nvs_handle, "AuthFlag", &chargerConfiguration.authenticationFlag);
+    nvs_get_u8(nvs_handle, "AuthFlag", &connectorConfiguration.authenticationFlag);
     
     nvs_close(nvs_handle);
 }
@@ -248,35 +248,28 @@ void load_limit_setting_from_nvs(void)
     } else {
         ESP_LOGE("NVS", "Failed to read gunBCurrent: %s", esp_err_to_name(err));
     }
-    // required_size = sizeof(limitConfigData.onlineLimits.chargerPower);
-    // nvs_get_str(nvs_handle, "online_chargerPower", limitConfigData.onlineLimits.chargerPower, &required_size);
-    // required_size = sizeof(limitConfigData.offlineLimits.chargerPower);
-    // nvs_get_str(nvs_handle, "offline_chargerPower", limitConfigData.offlineLimits.chargerPower, &required_size);
-    // required_size = sizeof(limitConfigData.onlineLimits.gunAPower);
-    // nvs_get_str(nvs_handle, "online_gunAPower", limitConfigData.onlineLimits.gunAPower, &required_size);
-    required_size = sizeof(limitConfigData.gunACurrent);
 
-    err = nvs_get_str(nvs_handle, "gunACurrent", limitConfigData.gunACurrent, &required_size);
-    if (err != ESP_OK) {
-        ESP_LOGE(FETCH_NVS, "Failed to read gunACurrent: %s", esp_err_to_name(err));
+    // Load gunAPower
+    required_size = sizeof(limitConfigData.gunAPower);
+    err = nvs_get_str(nvs_handle, "gunAPower", limitConfigData.gunAPower, &required_size);
+    if (err == ESP_OK) {
+        ESP_LOGI("NVS", "gunAPower: %s (len=%d)", limitConfigData.gunAPower, strlen(limitConfigData.gunAPower));
     } else {
-        ESP_LOGI(FETCH_NVS, "gunACurrent: %s", limitConfigData.gunACurrent);
+        ESP_LOGE("NVS", "Failed to read gunAPower: %s", esp_err_to_name(err));
     }
 
-    // required_size = sizeof(limitConfigData.offlineLimits.gunAPower);
-    // nvs_get_str(nvs_handle, "offline_gunAPower", limitConfigData.offlineLimits.gunAPower, &required_size);
-    // required_size = sizeof(limitConfigData.offlineLimits.gunACurrent);
-    // nvs_get_str(nvs_handle, "offline_gunACurrent", limitConfigData.offlineLimits.gunACurrent, &required_size);
-    // required_size = sizeof(limitConfigData.onlineLimits.gunBPower);
-    // nvs_get_str(nvs_handle, "online_gunBPower", limitConfigData.onlineLimits.gunBPower, &required_size);
-    required_size = sizeof(limitConfigData.gunBCurrent);
-    nvs_get_str(nvs_handle, "gunBCurrent", limitConfigData.gunBCurrent, &required_size);
-    // required_size = sizeof(limitConfigData.offlineLimits.gunBPower);
-    // nvs_get_str(nvs_handle, "offline_gunBPower", limitConfigData.offlineLimits.gunBPower, &required_size);
-    // required_size = sizeof(limitConfigData.offlineLimits.gunBCurrent);
-    // nvs_get_str(nvs_handle, "offline_gunBCurrent", limitConfigData.offlineLimits.gunBCurrent, &required_size);
+    // Load gunBPower
+    required_size = sizeof(limitConfigData.gunBPower);
+    err = nvs_get_str(nvs_handle, "gunBPower", limitConfigData.gunBPower, &required_size);
+    if (err == ESP_OK) {
+        ESP_LOGI("NVS", "gunBPower: %s (len=%d)", limitConfigData.gunBPower, strlen(limitConfigData.gunBPower));
+    } else {
+        ESP_LOGE("NVS", "Failed to read gunBPower: %s", esp_err_to_name(err));
+    }
 
     nvs_close(nvs_handle);
+
+
 }
 
 void fetch_rfid_from_nvs(void) {

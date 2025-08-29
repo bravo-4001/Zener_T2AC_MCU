@@ -61,7 +61,11 @@ void uart_rfid_rx_task(void *pvParameters){
             if (rxBytes >= 4 && rxBytes <= 14) {
                 UART1_data[rxBytes] = '\0'; // Null-terminate the string
                 ESP_LOGI(RFID_RX_TASK_TAG, "Received %d bytes: '%s'", rxBytes, UART1_data);
+            
+            ESP_LOGI("Main","the value of rfidActive uart %u",rfidActiveCore1);
 
+            if(rfidActiveCore1 == ACTIVE_WITH_CONNECTOR_STATUS)
+            {
                 // Process the received RFID tag
                 if (rfid_swipe_count == 0) {
                     strcpy(rfid_tag1, (char*)UART1_data);
@@ -78,22 +82,49 @@ void uart_rfid_rx_task(void *pvParameters){
                 else {
                     ESP_LOGI(TAG, "RFID swipe ignored. Both tags already set.");
                 }
-
-                //Mutex for exchanging RFID count 
-                if(xSemaphoreTake(mutex_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
-                    // ---- Critical Section ----
-                    memcpy(rfid_ipc.rfid_tag[0], rfid_tag1, sizeof(rfid_ipc.rfid_tag[0]));
-                    memcpy(rfid_ipc.rfid_tag[1], rfid_tag2, sizeof(rfid_ipc.rfid_tag[1]));
-                    rfid_swipe_count_ipc = rfid_swipe_count;
-                    if(rfid_swipe_count == 2)
-                        rfid_swipe_count = 0;
-
-                    // ---- End Critical Section ----
-                    xSemaphoreGive(mutex_handle);
-                } else {
-                    ESP_LOGW("MUTEX", "Timeout: Couldn't take mutex for IPC copy inside RFID task");
-                }
             }
+
+            else if(rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_1)
+            {
+                // Process the received RFID tag
+                if (rfid_swipe_count == 0) {
+                    strcpy(rfid_tag1, (char*)UART1_data);
+                    rfid_swipe_count = 1;
+                    ESP_LOGI(TAG, "RFID Tag 1 set to: %s", rfid_tag1);
+                } 
+            }
+            else if(rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_2)
+            {
+                // Process the received RFID tag
+                if (rfid_swipe_count == 0) {
+                    strcpy(rfid_tag2, (char*)UART1_data);
+                    rfid_swipe_count = 1;
+                    ESP_LOGI(TAG, "RFID Tag 2 set to: %s", rfid_tag2);
+                } 
+            }
+        }
+    }
+        //Mutex for exchanging RFID count 
+        if(xSemaphoreTake(mutex_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
+            // ---- Critical Section ----
+            memcpy(rfid_ipc.rfid_tag[0], rfid_tag1, sizeof(rfid_ipc.rfid_tag[0]));
+            memcpy(rfid_ipc.rfid_tag[1], rfid_tag2, sizeof(rfid_ipc.rfid_tag[1]));
+            rfidActiveCore1 = rfidActiveIPC;
+            rfid_swipe_count_ipc = rfid_swipe_count;
+            //mutex changes 
+            if(rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_1 || ACTIVE_WITH_CONFIGURATION_2 ){
+                if(rfid_swipe_count == 1)
+                    rfid_swipe_count = 0;
+            }
+            else if(rfidActiveCore1 == ACTIVE_WITH_CONNECTOR_STATUS){
+                if(rfid_swipe_count == 2)
+                    rfid_swipe_count = 0;
+            }
+
+            // ---- End Critical Section ----
+            xSemaphoreGive(mutex_handle);
+        } else {
+            ESP_LOGW("MUTEX", "Timeout: Couldn't take mutex for IPC copy inside RFID task");
         }
         vTaskDelay(200); // Delay to prevent task hogging CPU
     }

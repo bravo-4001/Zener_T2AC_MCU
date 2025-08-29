@@ -8,7 +8,9 @@
 #define TX_GPIO_NUM 32                                      // TWAI TX Pin
 #define RX_GPIO_NUM 33                                      // TWAI RX Pin
 
-int counterAck = 0;
+uint8_t counterCAN = 0;
+uint8_t counterCANStatus = 0;
+bool canStatus = false;
 
 static char *tag = "CAN";
 twai_general_config_t g_config = TWAI_GENERAL_CONFIG_DEFAULT(TX_GPIO_NUM, RX_GPIO_NUM, TWAI_MODE_NORMAL);
@@ -23,59 +25,14 @@ void twai_setup() {
     ESP_LOGI(tag, "TWAI driver installed and started.");
 }
 
-void send_can_message(uint32_t id, uint8_t *data, size_t len){
-    	twai_message_t message;
-    message.extd = 0;
-    message.identifier = id;  
-    message.extd = 0;
-    message.data_length_code = len;
-    message.rtr = 0;
-    
-    // Copy data into the message structure
-    for (size_t i = 0; i < len; i++) {
-        message.data[i] = data[i];
-    }
-    
-    if (twai_transmit(&message, pdMS_TO_TICKS(0)) == ESP_OK) {
-
-		if(data[0] == 3){
-			counterAck++;
-		}
-        //ESP_LOGW("EXAMPLE_TAG", "Message Transmitted: ID=0x%" PRIx32 ", DLC=%d", message.identifier, message.data_length_code);
-    } else {
-        //ESP_LOGW(EXAMPLE_TAG, "Failed to transmit message.");
-    }
-}
-
-void send_evse_state_to_llc()
-{
-    uint8_t data[8] = {0};
-    uint8_t evse_state = chargerConfigurationCore1.evse_state;
-
-    data[0] = 0x01;         // Sequence number = 1
-    data[1] = evse_state;   // Byte 2 = EVSE State (0 or 1)
-    
-    if (strcmp(firstTimeConfigData.totalRatedPowerValue, "22") == 0) 
-        chargerConfigurationCore1.gun_per_phase_current = 32;
-    else if (strcmp(firstTimeConfigData.totalRatedPowerValue, "7.4") == 0)
-        chargerConfigurationCore1.gun_per_phase_current = 16;
-
-    data[2] = chargerConfigurationCore1.gun_per_phase_current; // Gun per phase current (32A)
-    data[3] = 1; // Power Input Type (1 for Type 2 AC)
-    data[4] = chargerConfigurationCore1.authenticationFlag; //Authentication Flag
-
-    for (int i = 5; i < 8; i++) {
-        data[i] = 0xFF;
-    }
-    send_can_message(CAN_ID_TO_LLC, data, 8);  // Replace with actual CAN ID
-}
-
 void receive_can_message() {
 	twai_message_t rx_msg;
     esp_err_t err = twai_receive(&rx_msg, pdMS_TO_TICKS(0));
     //ESP_LOGI("Inside receive","Inside Received");
     if (err == ESP_OK)
     {
+        canStatus = true;
+        counterCANStatus = 0;
         switch(rx_msg.identifier)
         {
             case LLC_to_MCU:
@@ -135,6 +92,44 @@ void receive_can_message() {
                 break;
         }
     }
+    else {
+        if(canStatus == false)
+            counterCANStatus++;
+    }
+}
+
+// Function to send CAN message to LLC
+void send_can_message_to_LLC(evseStateEnum evseState,
+                                  uint8_t gunPerPhaseCurrent,
+                                  noOfPhasesEnum powerInput,
+                                  uint8_t authFlag)
+{
+    // Prepare CAN frame
+    twai_message_t message;
+    message.identifier = 0x31;    // Example CAN ID for LLC → update as needed
+    message.extd = 0;             // Standard ID
+    message.rtr = 0;              // Data frame
+    message.data_length_code = 5; // 4 bytes of data
+
+    // Pack the payload
+    message.data[0] = 0x01;             //sequence number always 1 
+    message.data[1] = (uint8_t)evseState;
+    message.data[2] = gunPerPhaseCurrent;
+    message.data[3] = (uint8_t)powerInput;
+    message.data[4] = authFlag;
+
+    for (int i = 5; i < 8; i++) {
+        message.data[i] = 0xFF;
+    }
+
+    // Send message
+    esp_err_t result = twai_transmit(&message, pdMS_TO_TICKS(0));
+    // if (result == ESP_OK) {
+    //     ESP_LOGW("CAN", "Message sent to LLC: EVSE=%d, Current=%d, Input=%d, Auth=%d",
+    //             evseState, gunPerPhaseCurrent, powerInput, authFlag);
+    // } else {
+    //     ESP_LOGE("CAN", "Failed to send CAN message to LLC: %s", esp_err_to_name(result));
+    // }
 }
 
 /**
@@ -149,27 +144,42 @@ void can_task(void *arg)
         // Block until ISR sends notification
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
+        counterCAN++;
         //Receive CAN message
         receive_can_message();
+
+        //Condition to Check the CAN Status -- 
+        if(counterCANStatus == 2000){
+            canStatus = false;
+            counterCANStatus = 0;
+            ESP_LOGI("CAN","Can Failure");
+        }
+
 
         //Mutex to be Added for The IPC Communication
          if(xSemaphoreTake(mutex_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
             // ---- Critical Section ----
             memcpy(&Data_Sensed_LLC_IPC, &Data_Sensed_LLC, sizeof(Data_Sensed_LLC));
-            memcpy(&chargerConfigurationCore1, &chargerConfigurationIPC, sizeof(chargerConfigurationIPC));
+            memcpy(&connectorConfigurationCore1, &connectorConfigurationIPC, sizeof(connectorConfigurationIPC));
+            //Data Variables to take data from IPC into the Core1
+            firstTimeConfigDataCore1.noOfPhases = firstTimeConfigDataIPC.noOfPhases;
+            connectorConfigurationCore1.authenticationFlag = connectorConfigurationIPC.authenticationFlag;
+            connectorConfigurationCore1.gun_per_phase_current = connectorConfigurationIPC.gun_per_phase_current;
+            connectorConfigurationCore1.evse_state = connectorConfigurationIPC.evse_state;
+            //CAN Status Exchanged 
+            canStatusIPC = canStatus;
             // ---- End Critical Section ----
             xSemaphoreGive(mutex_handle);
         } else {
-            //ESP_LOGW("MUTEX", "Timeout: Couldn't take mutex for IPC copy");
+            //ESP_LOGW("MUTEX", "Timeout: Couldn't take mutex for IPC copy in CAN Task");
         }
 
-        if(Data_Sensed_LLC.llcDataStatus.seq3_received 
-           ||Data_Sensed_LLC.llcDataStatus.seq1_received 
-           || Data_Sensed_LLC.llcDataStatus.seq2_received)
-            {
-                send_evse_state_to_llc();
-            }
-
-
+        if(counterCAN == 100){
+            send_can_message_to_LLC(connectorConfigurationCore1.evse_state,
+                                    connectorConfigurationCore1.gun_per_phase_current,
+                                    firstTimeConfigDataCore1.noOfPhases,
+                                    connectorConfigurationCore1.authenticationFlag);
+            counterCAN = 0;
+        }
     }
 }

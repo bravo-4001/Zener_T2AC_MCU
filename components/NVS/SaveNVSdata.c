@@ -147,7 +147,7 @@ void save_config_to_nvs(void)
     if (err != ESP_OK) return;
     
     //Charger Configuration
-    nvs_set_u8(nvs_handle, "AuthFlag", chargerConfiguration.authenticationFlag);
+    nvs_set_u8(nvs_handle, "AuthFlag", connectorConfiguration.authenticationFlag);
     
     nvs_commit(nvs_handle);
     nvs_close(nvs_handle);
@@ -173,6 +173,22 @@ void save_limit_setting_to_nvs(void)
         ESP_LOGE(SAVE_TAG, "Failed to save gunBCurrent: %s", esp_err_to_name(err));
     } else {
         ESP_LOGI(SAVE_TAG, "gunBCurrent saved successfully");
+    }
+
+    // Save gunAPower
+    err = nvs_set_str(nvs_handle, "gunAPower", limitConfigData.gunAPower);
+    if (err != ESP_OK) {
+        ESP_LOGE(SAVE_TAG, "Failed to save gunAPower: %s", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(SAVE_TAG, "gunAPower saved successfully");
+    }
+
+    // Save gunBPower
+    err = nvs_set_str(nvs_handle, "gunBPower", limitConfigData.gunBPower);
+    if (err != ESP_OK) {
+        ESP_LOGE(SAVE_TAG, "Failed to save gunBPower: %s", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(SAVE_TAG, "gunBPower saved successfully");
     }
 
     // Commit changes
