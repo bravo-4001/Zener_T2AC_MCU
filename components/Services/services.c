@@ -132,7 +132,8 @@ void send_firstTime_config_status_notification(uint16_t conn_handle, uint16_t ch
     uint8_t notify_data[2];
     notify_data[0] = command_id;
     notify_data[1] = status;
-    printf("The status of firstTime Config is %d \n", status);    
+    load_first_time_config_from_nvs();
+    ESP_LOGI("Main","First Time Config Total Rated Power read from NVS = %s",firstTimeConfigData.totalRatedPowerValue);   
 
     struct os_mbuf *om = ble_hs_mbuf_from_flat(notify_data, sizeof(notify_data));
     if (!om) {
@@ -684,16 +685,8 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                             ESP_LOGI("First-Time", "Parsed trp_len = %d", trp_len);
                             memcpy(firstTimeConfigData.totalRatedPowerValue, &ctxt->om->om_data[index1], trp_len);
                             firstTimeConfigData.totalRatedPowerValue[trp_len] = '\0';
-                            ESP_LOGI("First-Time", "Parsed Serial Number = %s", firstTimeConfigData.totalRatedPowerValue);
+                            ESP_LOGW("First-Time", "Parsed Total Rated Power Value = %s", firstTimeConfigData.totalRatedPowerValue);
                             index1 += trp_len;
-
-                            //Use mutex here
-                            // if (xSemaphoreTake(mutex_handle, (TickType_t)0) == pdTRUE) {
-                            //     memcpy(firstTimeConfigData_to_LLC.totalRatedPowerValue,firstTimeConfigData.totalRatedPowerValue,sizeof(firstTimeConfigData.totalRatedPowerValue));
-                            //     xSemaphoreGive(mutex_handle);
-                            // } else {
-                            //     ESP_LOGW("MUTEX", "Failed to acquire mutex");
-                            // }
                             
                             //Read Serial Number 
                             uint8_t serial_len = ctxt->om->om_data[index1++];
@@ -705,7 +698,7 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                             firstTimeConfigData.ftcSettingFlagDone = 1;
                             
                             save_firstTimeConfig_to_nvs();
-                            //save_config_to_nvs(); 
+
                             send_firstTime_config_status_notification(conn_handle, notify_first_time_handle, SET_FIRST_TIME_DATA, 1);
                             break;
 

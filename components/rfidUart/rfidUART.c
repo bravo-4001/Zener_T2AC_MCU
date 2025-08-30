@@ -55,6 +55,28 @@ void uart_rfid_rx_task(void *pvParameters){
     uint8_t UART1_data[20]; // Buffer to store received data
     while(true){
         int length = 0;
+        //Mutex for exchanging RFID count 
+        if(xSemaphoreTake(rfid_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
+            // ---- Critical Section ----
+            memcpy(rfid_ipc.rfid_tag[0], rfid_tag1, sizeof(rfid_ipc.rfid_tag[0]));
+            memcpy(rfid_ipc.rfid_tag[1], rfid_tag2, sizeof(rfid_ipc.rfid_tag[1]));
+            rfidActiveCore1 = rfidActiveIPC;
+            rfid_swipe_count_ipc = rfid_swipe_count;
+            //mutex changes 
+            if(rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_1 || ACTIVE_WITH_CONFIGURATION_2 ){
+                if(rfid_swipe_count == 1)
+                    rfid_swipe_count = 0;
+            }
+            else if(rfidActiveCore1 == ACTIVE_WITH_CONNECTOR_STATUS){
+                if(rfid_swipe_count == 2)
+                    rfid_swipe_count = 0;
+            }
+
+            // ---- End Critical Section ----
+            xSemaphoreGive(rfid_handle);
+        } else {
+            ESP_LOGW("MUTEX", "Timeout: Couldn't take mutex for IPC copy inside RFID task");
+        }
         uart_get_buffered_data_len(EM18_UART_PORT, (size_t*)&length);
         if (length > 4 && length <= 14) {
             const int rxBytes = uart_read_bytes(EM18_UART_PORT, UART1_data, sizeof(UART1_data) - 1, pdMS_TO_TICKS(100));
@@ -104,28 +126,6 @@ void uart_rfid_rx_task(void *pvParameters){
             }
         }
     }
-        //Mutex for exchanging RFID count 
-        if(xSemaphoreTake(mutex_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
-            // ---- Critical Section ----
-            memcpy(rfid_ipc.rfid_tag[0], rfid_tag1, sizeof(rfid_ipc.rfid_tag[0]));
-            memcpy(rfid_ipc.rfid_tag[1], rfid_tag2, sizeof(rfid_ipc.rfid_tag[1]));
-            rfidActiveCore1 = rfidActiveIPC;
-            rfid_swipe_count_ipc = rfid_swipe_count;
-            //mutex changes 
-            if(rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_1 || ACTIVE_WITH_CONFIGURATION_2 ){
-                if(rfid_swipe_count == 1)
-                    rfid_swipe_count = 0;
-            }
-            else if(rfidActiveCore1 == ACTIVE_WITH_CONNECTOR_STATUS){
-                if(rfid_swipe_count == 2)
-                    rfid_swipe_count = 0;
-            }
-
-            // ---- End Critical Section ----
-            xSemaphoreGive(mutex_handle);
-        } else {
-            ESP_LOGW("MUTEX", "Timeout: Couldn't take mutex for IPC copy inside RFID task");
-        }
         vTaskDelay(200); // Delay to prevent task hogging CPU
     }
 }

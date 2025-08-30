@@ -87,7 +87,8 @@ extern TaskHandle_t can_task_handle;
 extern TaskHandle_t main_task_handle;
 extern TaskHandle_t wifi_task_handler;
 extern TaskHandle_t rfid_task_handle;
-extern SemaphoreHandle_t mutex_handle;
+extern SemaphoreHandle_t rfid_handle;
+extern SemaphoreHandle_t can_handle;
 
 extern uint16_t global_conn_handle;
 extern bool wifi_connected;
@@ -117,6 +118,20 @@ extern bool availabilitySetByServer;
 extern bool localListPresent ;
 extern bool InternetConnectionStatus ;
 extern bool webSocketConnectionStatus ;
+
+extern bool auth;
+extern bool available;
+extern bool fault;
+extern char offlinePinFromUser[10];
+
+//Boolean Variables for OCPP Controller 
+extern bool remoteStartStatusFromOCPPServer ;
+extern bool authorizeConfirmationAcceptedFromOCPPServer ;
+
+//Boolean Variable for Charging Termination 
+extern bool localGracefulTerminationByUser ;
+extern bool localGracefulTerminationByEV  ;
+extern bool remoteStopFromOCPPServer ;
 
 //Enums Definition
 typedef uint8_t faultStatusEnum;
@@ -409,7 +424,8 @@ extern connectorConfiguration_t connectorConfigurationCore1;
 
 typedef struct {
     uint8_t rfidNo;
-    char rfid_tag[2][15];                 
+    char rfid_tag[2][15]; 
+    char rfid_tag_nvs[2][15];                
 } rfid_struct_t;
 extern rfid_struct_t rfid_data;
 extern rfid_struct_t rfid_ipc;
@@ -447,14 +463,5 @@ typedef struct {
 
 } WiFiServiceLocalStruct;
 extern WiFiServiceLocalStruct WiFiServiceLocal;
-
-//WiFi Structure For State Machine 
-// typedef enum {
-//     WIFI_STATE_BOOTUP,
-//     WIFI_STATE_CONNECTED,
-//     WIFI_STATE_NO_CONNECTION,
-//     WIFI_STATE_CHANGING,
-//     WIFI_STATE_SCANNING
-// } wifi_state_t;
 
 #endif

@@ -62,13 +62,13 @@ void save_firstTimeConfig_to_nvs(void)
         return;
     
     //First Time Characterstics
-    nvs_set_i8(nvs_handle, "firstDevice", firstTimeConfigData.deviceType);
+    nvs_set_i8(nvs_handle, "firstFlag", firstTimeConfigData.ftcSettingFlagDone);
     nvs_set_str(nvs_handle, "firstTime", firstTimeConfigData.time);
     nvs_set_str(nvs_handle, "firstDate", firstTimeConfigData.date);
     // Save number of connectors
     nvs_set_i8(nvs_handle, "firstNumConn", firstTimeConfigData.num_connector);
     // Save connector types array
-    nvs_set_blob(nvs_handle, "firstConnec", firstTimeConfigData.connector_types, firstTimeConfigData.num_connector);
+    nvs_set_blob(nvs_handle, "firstConnec", firstTimeConfigData.connector_types,firstTimeConfigData.num_connector);
     nvs_set_i8(nvs_handle, "firstPhase", firstTimeConfigData.noOfPhases);
     nvs_set_i8(nvs_handle, "firstPCM", firstTimeConfigData.noOfPCM);
     nvs_set_i8(nvs_handle, "firstDPS", firstTimeConfigData.dynamicPowerSharing);
@@ -76,7 +76,8 @@ void save_firstTimeConfig_to_nvs(void)
     nvs_set_i8(nvs_handle, "firstConfY", firstTimeConfigData.configYear);
     nvs_set_str(nvs_handle, "firstTRP", firstTimeConfigData.totalRatedPowerValue);
     nvs_set_str(nvs_handle, "firstSeri", firstTimeConfigData.serialNumber);
-    nvs_set_i8(nvs_handle, "firstFlag", firstTimeConfigData.ftcSettingFlagDone);
+
+    
 
     // Commit changes
     err = nvs_commit(nvs_handle);
@@ -238,4 +239,23 @@ int save_rfid_to_nvs(int index) {
 
     ESP_LOGI("RFID", "RFID tag[%d] saved to NVS", index);
     return 1;
+}
+
+esp_err_t save_session_energy_to_nvs(float energy_kWh)
+{
+    nvs_handle_t nvs_handle;
+    esp_err_t err;
+
+    // Open NVS in read-write mode
+    err = nvs_open("sessionkWh", NVS_READWRITE, &nvs_handle);
+    if (err != ESP_OK) return err;
+
+    // Save float as a blob (since NVS doesn't support float directly)
+    err = nvs_set_blob(nvs_handle, "session_energy", &energy_kWh, sizeof(energy_kWh));
+    if (err == ESP_OK) {
+        err = nvs_commit(nvs_handle);  // Commit changes
+    }
+
+    nvs_close(nvs_handle);
+    return err;
 }

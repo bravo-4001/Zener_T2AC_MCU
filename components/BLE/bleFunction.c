@@ -363,8 +363,8 @@ void ble_app_advertise(uint8_t own_addr_type) {
         ESP_LOGE("BLE", "Advertising start failed: %d", rc);
     } else {
         ESP_LOGI("BLE", "Advertising started");
-        ESP_LOGE("BLE", "Adv MfgData: %s", firstTimeConfigData.serialNumber);
-        ESP_LOGE("BLE", "ScanResp Name: %.14s", firstTimeConfigData.serialNumber);
+        //ESP_LOGE("BLE", "Adv MfgData: %s", firstTimeConfigData.serialNumber);
+        //ESP_LOGE("BLE", "ScanResp Name: %.14s", firstTimeConfigData.serialNumber);
     }
 }
 

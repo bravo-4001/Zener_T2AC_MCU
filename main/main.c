@@ -18,7 +18,9 @@ TaskHandle_t main_task_handle = NULL;// Will store handle of main task which is 
 TaskHandle_t timer_task_1_handler = NULL;
 TaskHandle_t wifi_task_handler = NULL;
 TaskHandle_t rfid_task_handle = NULL;
-SemaphoreHandle_t mutex_handle;
+SemaphoreHandle_t rfid_handle;
+SemaphoreHandle_t can_handle;
+
 
 connector_status_t status = AVAILABLE;
 
@@ -35,10 +37,6 @@ bool temporarywifiInitialisedCalled = true;
 uint8_t indicateToBLEScanDone = 0;
 
 //Flags to access the Authentication 
-uint8_t offlineAuthenticationSuccess;
-uint8_t remoteStartStatusFromOCPPServer;
-uint8_t authorizeConfirmationAcceptedFromOCPPServer;
-uint8_t chargingSessionTerminated;
 uint8_t rfid_swipe_count_core0;
 
 //++++++++ Declaration Of Variables for CAN Communication ++++++++++
@@ -66,11 +64,30 @@ bool localListPresent = false;
 bool InternetConnectionStatus = false;
 bool webSocketConnectionStatus = false;
 
+bool auth = false;
+bool available = false;
+bool fault = false;
+
+//BLE Offline Pin -- from User 
+char offlinePinFromUser[10];
+
+//Boolean Variables for OCPP Controller 
+bool remoteStartStatusFromOCPPServer = false;
+bool authorizeConfirmationAcceptedFromOCPPServer = false;
+
+//Boolean Variable for Charging Termination 
+bool localGracefulTerminationByUser = false;
+bool localGracefulTerminationByEV  = false;
+bool remoteStopFromOCPPServer = false;
+
+//Variable to read energy 
+float energy_read;
+
 //We have initialized the structure with some Dummy Values
 firstTimeData_t firstTimeConfigData = {
     .deviceType = TYPE2AC,
-    .num_connector = 2,
-    .connector_types = {6, 6},  
+    .num_connector = 1,
+    .connector_types = {6},  
     .noOfPhases = SINGLE_PHASE_AC,
     .noOfPCM = 0,
     .dynamicPowerSharing = DISABLED,
@@ -97,7 +114,9 @@ connectionConfiguration_t connectionConfiguration = {
 };
 
 connectorConfiguration_t connectorConfiguration = {
-    .authenticationFlag = 0
+    .evse_state = 0,
+    .gun_per_phase_current = 0,
+    .authenticationFlag = 1
 };
 
 connectorConfiguration_t connectorConfigurationIPC;
@@ -129,7 +148,6 @@ limitConfig_t limitConfigData = {
     .gunBPower = "1000000"
 };
 
-
 //------------------------------- Declare Functions - START --------------------------------------- 
 bool determine_fault(const LLC_Data_t *s, uint8_t noOfPhases, uint8_t statusCan, connector_status_t c, faultDescriptionEnum *reason);
 bool determine_unavailability(bool availabilitySetByServer,   // 1 = available, 0 = unavailable
@@ -139,17 +157,18 @@ bool determine_unavailability(bool availabilitySetByServer,   // 1 = available, 
                               bool websocketConnected,        // 1 = connected, 0 = not connected
                               unavail_reason_t *reason);
 bool determine_authentication_status() ;
-connector_status_t compute_connector_status(cpStateEnum cp,
+connector_status_t compute_connector_status(const LLC_Data_t *s,
                                             bool auth,
                                             bool unavailable,
                                             bool fault,
                                             connector_status_t prev);
 
 void config_rfid_system(const char *rfidTag, int swipeCount);
-rfidActiveEnum getSystemActiveState(bool value1, bool value2);
+rfidActiveEnum getSystemActiveState(bool value1, bool value2,connector_status_t status);
 uint8_t get_current_from_power(noOfPhasesEnum phase, const char *rated_power);
 static uint8_t calculate_min_gun_current(void);
 bool charger_mode_determination(chargerModeEnum value);
+void compute_LED_status(connector_status_t conStatus, const LLC_Data_t *s);
 
 //------------------------------- Declare Functions - END --------------------------------------- 
 
@@ -197,6 +216,83 @@ static inline bool is_grid_voltage_in_range(float v) {
 
 static inline bool is_grid_current_in_range(float i) {
     return (i <= grid_max_current);
+}
+
+static inline bool can_start_charging(bool fault,
+                                      bool auth,
+                                      bool avail,
+                                      connector_status_t prev_status,
+                                      const LLC_Data_t *llc_data)
+{
+    if (!fault &&
+        avail &&
+        auth &&
+        (llc_data->cp_state == CP_STATE_C || llc_data->cp_state == CP_STATE_D) &&
+        (prev_status == PREPARING) &&
+        (llc_data->phaseA_current > 2.0f ||
+         llc_data->phaseB_current > 2.0f ||
+         llc_data->phaseC_current > 2.0f))
+    {
+        return true;   // ✅ all conditions satisfied
+    }
+    else
+    {
+        return false;  // ❌ at least one condition failed
+    }
+}
+
+static inline bool can_become_available(bool auth,
+                                        bool fault,
+                                        bool avail,
+                                        const LLC_Data_t *llc_data,
+                                        connector_status_t prev, uint8_t ftuMode, uint8_t chargerMode)
+{
+    if ((!auth || (auth && ftuMode == ENABLED && chargerMode == OFFLINE)) 
+        && !fault &&
+        avail &&
+        (llc_data->cp_state == CP_STATE_A || llc_data->cp_state == CP_STATE_F) && (prev != CHARGING))
+    {
+        return true;   
+    }
+    else
+    {
+        return false;  
+    }
+}
+
+static inline bool can_become_preparing(bool auth,
+                                        bool fault,
+                                        bool avail,
+                                        const LLC_Data_t *llc_data,
+                                        connector_status_t prev)
+{
+    if (!fault &&
+        avail &&
+        (auth || llc_data->cp_state == CP_STATE_B || llc_data->cp_state == CP_STATE_C || llc_data->cp_state == CP_STATE_D) &&
+        (prev == AVAILABLE))
+    {
+        return true;   // ✅ all conditions satisfied → PREPARING
+    }
+    else
+    {
+        return false;  // ❌
+    }
+}
+
+
+static inline bool can_become_finishing(bool fault,
+                                        bool auth,
+                                        bool avail,
+                                        connector_status_t prev)
+{
+    if((fault || !avail || !auth) && prev == CHARGING)
+    {
+        return true;
+    }
+    else 
+    {
+        return false;
+    }
 }
 
 //--------------- Static Inline Functions to Check certain conditions-END -----------------------
@@ -249,9 +345,8 @@ static void main_task(void *arg)
 {
     // Counter for number of notifications received
 
-    static connector_status_t prev_status = AVAILABLE;
-    connector_status_t new_status = AVAILABLE;
-    bool auth = false, unavail = false, fault = false;
+    static connector_status_t prev_status = UNAVAILABLE;
+    connector_status_t new_status = UNAVAILABLE;
     unavail_reason_t unavailReason = UNAV_NONE;
     faultDescriptionEnum faultReason = NO_FAULT;
 
@@ -260,32 +355,55 @@ static void main_task(void *arg)
         // Block until ISR sends notification
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-                //Mutex to take data from IPC into the main task
-        if(xSemaphoreTake(mutex_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
+        //Mutex to take data from RFID into the main task
+        if(xSemaphoreTake(rfid_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
             // ---- Critical Section ----
-            memcpy(&Data_Sensed_LLC_Core0, &Data_Sensed_LLC_IPC, sizeof(Data_Sensed_LLC_IPC));
-            memcpy(&connectorConfigurationIPC, &connectorConfiguration, sizeof(connectorConfigurationIPC));
             memcpy(rfid_data.rfid_tag[0], rfid_ipc.rfid_tag[0], sizeof(rfid_data.rfid_tag[0]));
             memcpy(rfid_data.rfid_tag[1], rfid_ipc.rfid_tag[1], sizeof(rfid_data.rfid_tag[1]));
             rfid_swipe_count_core0 = rfid_swipe_count_ipc;
             rfidActiveIPC = rfidActive;
-            //Variables to exchange data required for CAN Transmission 
-            firstTimeConfigDataIPC.noOfPhases = firstTimeConfigData.noOfPhases;
-            connectorConfigurationIPC.authenticationFlag = auth;
-            connectorConfigurationIPC.gun_per_phase_current = connectorConfiguration.gun_per_phase_current;
-            connectorConfigurationIPC.evse_state = connectorConfiguration.evse_state;
-            // --------- CAN Status 
-            canStatusCore0 = canStatusIPC;
             // ---- End Critical Section ----
-            xSemaphoreGive(mutex_handle);
+            xSemaphoreGive(rfid_handle);
         }else {
-           ESP_LOGE("MUTEX", "Timeout: Couldn't take mutex for IPC copy Inside Main Task");
+           ESP_LOGE("MUTEX", "Timeout: Couldn't take mutex for IPC copy Inside RFID handle Core0");
         }
 
+        //Mutex to take data from CAN into the main
+        if(xSemaphoreTake(can_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
+            // ---- Critical Section ----
+            memcpy(&Data_Sensed_LLC_Core0, &Data_Sensed_LLC_IPC, sizeof(Data_Sensed_LLC_IPC));
+            memcpy(&connectorConfigurationIPC, &connectorConfiguration, sizeof(connectorConfigurationIPC));
+            //Variables to exchange data required for CAN Transmission 
+            firstTimeConfigDataIPC.noOfPhases = firstTimeConfigData.noOfPhases;     //Input Type
+            connectorConfigurationIPC.authenticationFlag = auth;        //Authoriztion 
+            connectorConfigurationIPC.gun_per_phase_current = connectorConfiguration.gun_per_phase_current; //Gun per phase current
+            connectorConfigurationIPC.evse_state = connectorConfiguration.evse_state; 
+            // --------- CAN Status 
+            canStatusCore0 = canStatusIPC;
+            //Data_Sensed_LLC_Core0.instantaneous_power = Data_Sensed_LLC_IPC.instantaneous_power;
+            //Data_Sensed_LLC_Core0.energyPerMinute = Data_Sensed_LLC_IPC.energyPerMinute;
+            // ---- End Critical Section ----
+            xSemaphoreGive(can_handle);
+        }else {
+           ESP_LOGE("MUTEX", "Timeout: Couldn't take mutex for IPC copy Inside CAN handle core0");
+        }
+
+        ESP_LOGI("Main","The value of CP state %d",Data_Sensed_LLC_Core0.cp_state);
+        ESP_LOGI("Main","The value of Instantaneous_power %.2f",Data_Sensed_LLC_Core0.instantaneous_power);
+        ESP_LOGI("Main","The value of energyPerMinute %.2f",Data_Sensed_LLC_Core0.energyPerMinute);
+
+
+        //Read the value from NVS
+        read_session_energy_from_nvs(&energy_read);
+        energy_read += Data_Sensed_LLC_Core0.energyPerMinute;
+        //Save the value of EnergyPerMinute into NVS
+        save_session_energy_to_nvs(energy_read);
+
         //Getting the rfid Active Status for the Configuration of RFID Number
-        rfidActive = getSystemActiveState(rfidTagConfiguration1ON, rfidTagConfiguration2ON);
+        rfidActive = getSystemActiveState(rfidTagConfiguration1ON, rfidTagConfiguration2ON,new_status);
         //ESP_LOGI("Main","the value of rfidActive in main %u",rfidActive);
         //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+        
         // RFID Logic - For Configuration  
         if(rfidTagConfiguration1ON && strcmp(rfid_data.rfid_tag[0],"") != 0 && rfid_swipe_count_core0 == 1)
         {
@@ -323,23 +441,47 @@ static void main_task(void *arg)
         // If Fault == true --> Fault Exist 
         // If Fault == false --> Fault Doesn't Exist
         fault = determine_fault(&Data_Sensed_LLC_Core0, firstTimeConfigData.noOfPhases, canStatusCore0, new_status, &faultReason);
+        //ESP_LOGW("Value","Fault is %d", fault);
         
-        determineChargerMode = charger_mode_determination(securitySetting.chargerMode);
         // If determineChargerMode == true --> Online Mode 
         // If determineChargerMode == false --> Offline 
-        unavail = determine_unavailability(availabilitySetByServer,determineChargerMode,
+        determineChargerMode = charger_mode_determination(securitySetting.chargerMode);
+        //ESP_LOGW("Value","ChargerMode is %d", determineChargerMode);
+
+        // If available == true --> Available  
+        // If available == false --> Unavailable 
+        available = determine_unavailability(availabilitySetByServer,determineChargerMode,
                                             localListPresent,InternetConnectionStatus,
                                             webSocketConnectionStatus,&unavailReason);
+        //ESP_LOGW("Value","Available is %d", available);
         
+        // If auth == true --> Authenticated   
+        // If auth == false --> Not Authenticated 
         auth = determine_authentication_status();
+        //ESP_LOGW("Value","Auth is %d", auth);
 
-        new_status = compute_connector_status(Data_Sensed_LLC_Core0.cp_state,
-                                              auth, unavail, fault,
+        //Calculate the Status of Connector 
+        new_status = compute_connector_status(&Data_Sensed_LLC_Core0,
+                                              auth, available, fault,
                                               prev_status);
-        
-        // Step 5: Send status update if changed
-        if (new_status != prev_status)
-            prev_status = new_status;
+
+        ESP_LOGI("Main","Value of new_Status %u",new_status);
+        //ESP_LOGI("Main","Value of prev_Status %u",prev_status);
+        prev_status = new_status;
+
+        if (new_status != prev_status){
+            //Trigger Status Notification for OCPP Controller 
+            //TO DO.........
+        }
+        //Determine the EVSE State on basis of Connector State
+        if((new_status == UNAVAILABLE || new_status == FAULTED))
+            connectorConfiguration.evse_state = 1; //Not Ready 
+        else
+            connectorConfiguration.evse_state = 2; //Ready 
+            
+        //Glow the LEDs 
+        compute_LED_status(new_status,&Data_Sensed_LLC_Core0);
+    
 
         //-------------- BLE Indication to Mobile App - START ---------------------
         if(indicateToBLEScanDone){
@@ -347,16 +489,24 @@ static void main_task(void *arg)
             indicate_scan_count(numberOfAccessPoints);  // [0x01, count]
             indicateToBLEScanDone = 0;
         }
-        // ----------------- BLE Indication to Mobile App - END
+        // ----------------- BLE Indication to Mobile App - END ----------------
+
 
         //----------------- Forming data to be sent over CAN Bus: START
         //Computing Gun per phase current 
         if(securitySetting.chargerMode == OFFLINE){
             // Reading Value of Limit Settings from Memory
             connectorConfiguration.gun_per_phase_current = calculate_min_gun_current();
-            grid_max_current = (1.2*connectorConfiguration.gun_per_phase_current);
+            // ---- For Overcurrent Fault ----- 
+            grid_max_current = (1.2*connectorConfiguration.gun_per_phase_current); 
+            // ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
+            //         connectorConfiguration.gun_per_phase_current, grid_max_current);
+            // ---- For Overcurrent Fault ----- 
         }
         //---------------------- Forming data to be sent over CAN Bus: END
+
+        if(canStatusCore0 == false)
+            ESP_LOGI("Main","CAN is Faulty");
     }
 }
 
@@ -738,8 +888,9 @@ bool check_emergency_fault()
     static uint32_t emStopCounter = 0;
     static bool emFine = true; 
     int emergency_state = gpio_get_level(EMERGENCY_STOP_PRESS);
+    //printf("Level of EM %d \n",emergency_state);
 
-    if(emergency_state == 0 && e_stopped_press == false)
+    if(emergency_state == 1 && e_stopped_press == false)
     {
         emStopCounter++;
         if(emStopCounter > 10){
@@ -748,7 +899,7 @@ bool check_emergency_fault()
         }
     }
     else{
-        if(emergency_state == 1){
+        if(emergency_state == 0){
         emStopCounter++;
         if(emStopCounter > 10){
             e_stopped_press = false;
@@ -802,138 +953,132 @@ bool charger_mode_determination(chargerModeEnum value)
 }
 
 // ---------- minimal helper implementation (illustrative) for Unavailability Determination
-
-
-connector_status_t compute_connector_status(cpStateEnum cp,
+connector_status_t compute_connector_status(const LLC_Data_t *s,
                                             bool auth,
-                                            bool unavailable,
+                                            bool avail,
                                             bool fault,
                                             connector_status_t prev)
 {
+    ESP_LOGW("Value","Auth is %d", auth);
+    ESP_LOGW("Value","fault is %d", fault);
+    ESP_LOGW("Value","Available is %d", avail);
+    ESP_LOGW("Value","prev is %d", prev);
+    ESP_LOGW("Value","CP State is %d", s->cp_state);
+
     // ---------- 1. Faulted ----------
-    if (fault) {
-        connectorConfiguration.evse_state = 0;
+    if (fault && prev!=CHARGING) {
         return FAULTED;   // Faulty
     }
 
     // ---------- 2. Unavailable ----------
-    else if (unavailable) {
-        connectorConfiguration.evse_state = 0;
+    else if (!avail && prev != CHARGING) {
+        ESP_LOGI("Main","Came into Unavailable");
         return UNAVAILABLE;   // Connector unavailable
     }
 
     // ---------- 3. Available ----------
-    // NOT_FAULTY && CONNECTOR_AVAILABLE && USER_NOT_AUTHENTICATED 
-    // && cpState == A 
-    // && (prev == Finishing || prev == Preparing || prev == Faulted || prev == Unavailable)
-    else if (!auth &&
-             cp == CP_STATE_A &&
-             (prev == FINISHING || prev == PREPARING || prev == FAULTED || prev == UNAVAILABLE))
+    else if (can_become_available(auth,fault,avail,&Data_Sensed_LLC_Core0,prev,securitySetting.ftuMode,securitySetting.chargerMode))
     {
-        connectorConfiguration.evse_state = 1;
         return AVAILABLE;
     }
 
     // ---------- 4. Preparing ----------
-    // NOT_FAULTY && CONNECTOR_AVAILABLE && 
-    // (USER_AUTHENTICATED || cp == B || cp == C || cp == D) 
-    // && (prev == Available)
-    else if ((auth || cp == CP_STATE_B || cp == CP_STATE_C || cp == CP_STATE_D) &&
-             prev == AVAILABLE)
+    else if (can_become_preparing(auth,fault,avail,&Data_Sensed_LLC_Core0,prev))
     {
-        connectorConfiguration.evse_state = 1;
         return PREPARING;
     }
 
     // ---------- 5. Charging ----------
-    // NOT_FAULTY && CONNECTOR_AVAILABLE &&
-    // (USER_AUTHENTICATED && (cp == C || cp == D)) &&
-    // (prev == Preparing) &&
-    // (one of the phase currents exceeds 2A rms)
-    else {
+    else if (can_start_charging(fault,auth,avail,prev,&Data_Sensed_LLC_Core0))
+    {
+        return CHARGING;
+    }
 
-        bool any_phase_over_2A = false;
-        switch (firstTimeConfigData.noOfPhases) {
-            case SINGLE_PHASE_AC:
-                if (Data_Sensed_LLC_Core0.phaseA_current > 2.0f) any_phase_over_2A = true;
-                break;
-            case THREE_PHASE_AC:
-                if (Data_Sensed_LLC_Core0.phaseA_current > 2.0f) any_phase_over_2A = true;
-                if (Data_Sensed_LLC_Core0.phaseB_current > 2.0f) any_phase_over_2A = true;
-                if (Data_Sensed_LLC_Core0.phaseC_current > 2.0f) any_phase_over_2A = true;
-                break;
-
-            default:
-                if (Data_Sensed_LLC_Core0.phaseA_current > 2.0f) any_phase_over_2A = true;
-                break;
-        }
-
-        if ((auth && (cp == CP_STATE_C || cp == CP_STATE_D)) &&
-            prev == PREPARING &&
-            any_phase_over_2A)
-        {
-            // gpio_set_level(CS_GUNA_LED, toggle_state);
-            // gpio_set_level(CS_GUNB_LED, toggle_state);
-            connectorConfiguration.evse_state = 1;
-            return CHARGING;
-        }
-
-        // ---------- 6. Finishing ----------
-        // connectorStatus == Charging && NOT_FAULTY && CONNECTOR_AVAILABLE &&
-        // USER_NOT_AUTHENTICATED && (prev == Charging)
-        else if (!auth && prev == CHARGING) {
-            connectorConfiguration.evse_state = 1;
-            return FINISHING;
-        }
+    // ---------- 6. Finishing ----------
+    else if (can_become_finishing(fault,auth,avail,prev)) {
+        return FINISHING;
     }
 
     // ---------- 7. Default ----------
-    return prev;
+    ESP_LOGI("Main","Came into Default Unavailable");
+    return UNAVAILABLE;
 }
 
 bool determine_authentication_status() 
 {
 
-    // ---------- Step 1: Derived flags ----------
+    static bool RFIDAuthenticationSuccessful = false;
+    static bool OTPAuthenticationSuccessful = false;
+    static bool offlineAuthenticationSuccess = false;
+    static bool userRFIDMatchSuccess = false;
 
-    /*
-    bool userRFIDMatchSuccess = (userRFID && 
-                                ((strcmp(userRFID, rfidA) == 0) || (strcmp(userRFID, rfidB) == 0)));
+    //For charging Termination 
+    static bool chargingSessionTerminated = false;
 
-    bool RFIDAuthenticationSuccessful = (rfidSwipeStatus == 1 && userRFIDMatchSuccess);
+   if(fault == true || available == false){
+       //Reset The variables
+       //....... To Do
+        RFIDAuthenticationSuccessful = false;
+        OTPAuthenticationSuccessful = false;
+        offlineAuthenticationSuccess = false;
+        userRFIDMatchSuccess = false;
+        chargingSessionTerminated = false;
+        ESP_LOGI("Value","Entered in Fault 1 Case");
+        return 0;
+   }
+        
+    switch(securitySetting.chargerMode) {
+        
+        case OFFLINE : 
+        {
+            if(securitySetting.ftuMode == ENABLED){
+                //ESP_LOGI("Value","Entered in FTU Case");
+                return 1;
+            }
+            else  
+            {
+                chargingSessionTerminated = (localGracefulTerminationByUser ||
+                                            localGracefulTerminationByEV ||
+                                            remoteStopFromOCPPServer) ? true : false;
+                if(chargingSessionTerminated == true)
+                {
+                    RFIDAuthenticationSuccessful = false;
+                    OTPAuthenticationSuccessful = false;
+                    offlineAuthenticationSuccess = false;
+                    userRFIDMatchSuccess = false;
+                    chargingSessionTerminated = false;
+                    ESP_LOGI("Value","Entered in else inside OFFLINE");
+                    return 0;
+                }
 
-    bool OTPAuthenticationSuccessful = (offlinePinFromUser && offlinePin &&
-                                        strcmp(offlinePinFromUser, offlinePin) == 0);
+                userRFIDMatchSuccess = ((strcmp(rfid_data.rfid_tag[0], rfid_data.rfid_tag_nvs[0]) == 0) 
+                                          ||(strcmp(rfid_data.rfid_tag[0], rfid_data.rfid_tag_nvs[1]) == 0))? true : false;
+    
+                RFIDAuthenticationSuccessful = ((userRFIDMatchSuccess && (rfid_swipe_count_core0 == 1)))? true: false;
 
-    bool offlineAuthenticationSuccess = RFIDAuthenticationSuccessful || OTPAuthenticationSuccessful;
+                //Offline Pin Condition 
+                OTPAuthenticationSuccessful =  ((strcmp(securitySetting.offline_pin, offlinePinFromUser) == 0))? true : false;
+                offlineAuthenticationSuccess = RFIDAuthenticationSuccessful || OTPAuthenticationSuccessful;
+                ESP_LOGI("Value","Entered in else inside offlineAuthentication");    
+                return offlineAuthenticationSuccess;
+            }
 
-    bool chargingSessionTerminated = (localGracefulTerminationByUser ||
-                                      localGracefulTerminationByEV ||
-                                      faultyTermination (EM Stop)||
-                                      remoteStopFromOCPPServer);
-    */
+            break;
+        }
 
-   // ---------- Step 2: Authentication ON conditions ----------
-    if (securitySetting.chargerMode == OFFLINE && securitySetting.ftuMode == ENABLED) {
-        //ESP_LOGI("Auth-Status","The Authentication Status is 1");
-        return 1;   // Authentication 1 in FTU Mode 
+        case ONLINE:
+        {
+            if(remoteStartStatusFromOCPPServer || authorizeConfirmationAcceptedFromOCPPServer){
+                ESP_LOGI("Value","Entered in ONLINE Case -- 1");
+                return 1;
+            }
+            break;
+        }
+        
+        default : 
+            break;
     }
-/*    
-    else if (securitySetting.chargerMode == OFFLINE && securitySetting.ftuMode == DISABLED && offlineAuthenticationSuccess) {
-        return 1;   // Authentication 1 Offline authenticated mode (RFID or OTP success)
-    }
-    else if (securitySetting.chargerMode == ONLINE &&
-             (remoteStartStatusFromOCPPServer || authorizeConfirmationAcceptedFromOCPPServer)) {
-        return 1;   // Online authenticated (via OCPP)
-    }
 
-    // ---------- Step 3: Authentication OFF conditions ----------
-    if ((securitySetting.chargerMode == OFFLINE || securitySetting.chargerMode == ONLINE) &&
-        chargingSessionTerminated) {
-        return 0;  // Authentication 0 
-    }
-*/
-    // ---------- Step 4: Default ----------
     return 0;
 }
 
@@ -966,18 +1111,11 @@ bool determine_unavailability(bool availabilitySetByServer,   // 1 = available, 
 
 bool determine_fault(const LLC_Data_t *s, uint8_t noOfPhases, uint8_t statusCan, connector_status_t c, faultDescriptionEnum *reason) 
 {
-    // --- Persistent counters (static ensures they survive across function calls) ---
-    static uint32_t cpE_ms = 0;           // How long CP has been in state E
-    static uint32_t gridV_ms[3] = {0};    // Duration of grid voltage fault per phase
-    static uint32_t gridI_ms[3] = {0};    // Duration of grid current fault per phase
-    static uint32_t NE_v_ms = 0;          // Duration of neutral-to-earth voltage fault
-    static uint32_t RCMU_i_ms = 0;        // Duration of residual current fault
-    static uint32_t charging_cp_a_ms = 0; // Duration of charging with CP=A (invalid)
-
     // --- 1. Emergency Stop Pressed ---
     // Connector is Faulty if the Emergency Stop button is pressed 
     bool emergency_stop_fault = check_emergency_fault();
     if(emergency_stop_fault){
+        ESP_LOGE("Fault","Entered EM Fault");
         *reason = EMERGENCY_STOP; 
         return true; 
     }
@@ -986,6 +1124,7 @@ bool determine_fault(const LLC_Data_t *s, uint8_t noOfPhases, uint8_t statusCan,
     // If control pilot is stuck at state E, accumulate time.
     bool cp_state_fault = check_cp_fault(&Data_Sensed_LLC,c);
     if(cp_state_fault == false){
+        ESP_LOGE("Fault","Entered CP = E fault detection");
         *reason = FAULT_CP_E; 
         return true; 
     }
@@ -994,6 +1133,7 @@ bool determine_fault(const LLC_Data_t *s, uint8_t noOfPhases, uint8_t statusCan,
     bool grid_voltage_fault = check_grid_voltage_fault(&Data_Sensed_LLC, firstTimeConfigData.noOfPhases, c);
     if (grid_voltage_fault == false)
     {
+        ESP_LOGE("Fault","Entered Grid voltage monitoring");
         *reason = FAULT_GRID_V; 
         return true; 
     }
@@ -1003,6 +1143,7 @@ bool determine_fault(const LLC_Data_t *s, uint8_t noOfPhases, uint8_t statusCan,
     bool grid_current_fault = check_grid_current_fault(&Data_Sensed_LLC, firstTimeConfigData.noOfPhases);
     if (grid_current_fault == false)
     {
+        ESP_LOGE("Fault","Entered Grid current monitoring");
         *reason = FAULT_GRID_I; 
         return true; 
     }
@@ -1011,6 +1152,7 @@ bool determine_fault(const LLC_Data_t *s, uint8_t noOfPhases, uint8_t statusCan,
     bool ne_voltage_fault = check_ne_voltage_fault(&Data_Sensed_LLC,securitySetting.neVoltageFaultEnabled);
     if (ne_voltage_fault == false)
     {
+        ESP_LOGE("Fault","Entered Neutral-to-Earth voltage");
         *reason = FAULT_NE_V; 
         return true; 
     }
@@ -1020,12 +1162,14 @@ bool determine_fault(const LLC_Data_t *s, uint8_t noOfPhases, uint8_t statusCan,
     bool rcmu_current_fault = check_rcmu_current_fault(&Data_Sensed_LLC,securitySetting.rcmuFaultEnabled);
     if (rcmu_current_fault == false)
     {
+        ESP_LOGE("Fault","Entered  RCMU (Residual Current Monitoring Unit)");
         *reason = FAULT_RCMU_I; 
         return true; 
     }
 
     // --- 7. CAN BUS faulty ---
     if(canStatusCore0 == false){
+        ESP_LOGE("Fault","Entered CAN BUS faulty");
         *reason = FAULT_CAN;
         return true;
     }
@@ -1038,12 +1182,12 @@ bool determine_fault(const LLC_Data_t *s, uint8_t noOfPhases, uint8_t statusCan,
 // --- Creating the Function to get Current from Rated Power - START --------------------------
 uint8_t get_current_from_power(noOfPhasesEnum phase, const char *rated_power) {
     if (phase == SINGLE_PHASE_AC) {
-        if (strcmp(rated_power, "7.4kW") == 0) return 32;
-        if (strcmp(rated_power, "3.3kW") == 0) return 16;
+        if (strcmp(rated_power, "7.4") == 0) return 32;
+        if (strcmp(rated_power, "3.3") == 0) return 16;
     } 
     else if (phase == THREE_PHASE_AC) {
-        if (strcmp(rated_power, "11kW") == 0) return 16;
-        if (strcmp(rated_power, "22kW") == 0) return 32;
+        if (strcmp(rated_power, "11") == 0) return 16;
+        if (strcmp(rated_power, "22") == 0) return 32;
     }
 
     // Default if input does not match
@@ -1052,19 +1196,21 @@ uint8_t get_current_from_power(noOfPhasesEnum phase, const char *rated_power) {
 
 static float string_to_float(const char *power_str) {
     float value = 0.0f;
-    sscanf(power_str, "%f", &value);   // extract numeric from "7.4kW"
+    sscanf(power_str, "%f", &value);       
     return roundf(value * 10.0f) / 10.0f; // keep 1 decimal
 }
 
 float get_current_from_offline_power(const char *power_str, uint8_t phases, const LLC_Data_t *data) {
-    float power_kW = string_to_float(power_str);   // kW
-    float power_W  = power_kW * 1000.0f;           // W
+    float power_W = string_to_float(power_str);   // kW
     float current  = 0.0f;
+    //ESP_LOGW("Main","The value of power_W is %.1f",power_W);
 
     if (phases == 1) {
         // Use phase A voltage by default (could be parameterized if needed)
         float V = data->phaseA_voltage;
         current = power_W / V;
+        if(current>250.0)
+            current = 250.0;
     }
     else if (phases == 3) {
         float Vavg = (data->phaseA_voltage + data->phaseB_voltage + data->phaseC_voltage) / 3.0f;
@@ -1081,16 +1227,20 @@ static uint8_t calculate_min_gun_current(void)
         firstTimeConfigData.noOfPhases,
         firstTimeConfigData.totalRatedPowerValue
     );
+    //ESP_LOGW("Main","Current from Rated Power %d",current_from_rated_power);
 
     // 2. From gunACurrent (string to float, then to uint8)
     uint8_t gunA_I_uint = (uint8_t)string_to_current(limitConfigData.gunACurrent);
+    //ESP_LOGW("Main","gunACurrent %d",gunA_I_uint);
 
     // 3. From offline power
-    uint8_t current_from_offline_power = get_current_from_offline_power(
+    uint8_t current_from_offline_power = (uint8_t)get_current_from_offline_power(
         limitConfigData.gunAPower,
         firstTimeConfigData.noOfPhases,
         &Data_Sensed_LLC_Core0
     );
+    //ESP_LOGW("Main","current_from_offline_power %d",current_from_offline_power);
+
 
     // Take minimum of the three
     uint8_t min_current = current_from_rated_power;
@@ -1105,6 +1255,81 @@ static uint8_t calculate_min_gun_current(void)
 }
 // --- END -----------------------------------------------------------------------------------
 
+void compute_LED_status(connector_status_t conStatus, const LLC_Data_t *s)
+{
+    static int blink_counter = 0;
+    static bool charging_led_state = false;
+
+    bool current_above_2A = (s->phaseA_current > 2.0f) ||
+                            (s->phaseB_current > 2.0f) ||
+                            (s->phaseC_current > 2.0f);
+
+
+    // ----------- Supply LED -----------
+    if(firstTimeConfigData.noOfPhases == SINGLE_PHASE_AC){
+        if(is_grid_voltage_in_range(s->phaseA_voltage))
+        {
+            gpio_set_level(SUPPLY_LED, 1);
+        }
+        else
+        {
+            gpio_set_level(SUPPLY_LED, 0);
+        }
+    }
+
+    if(firstTimeConfigData.noOfPhases == THREE_PHASE_AC){
+        if(is_grid_voltage_in_range(s->phaseA_voltage)
+            && is_grid_voltage_in_range(s->phaseB_voltage)
+            && is_grid_voltage_in_range(s->phaseC_voltage))
+        {
+            gpio_set_level(SUPPLY_LED, 1);
+        }
+        else
+        {
+            gpio_set_level(SUPPLY_LED, 0);
+        }
+    }
+    
+    // ---------- 1. Fault LED ----------
+    if (conStatus == FAULTED) {
+        gpio_set_level(FAULT_GUNA_LED, 1);
+    } else {
+        gpio_set_level(FAULT_GUNA_LED, 0);
+    }
+
+    // ---------- 2. Charging LED ----------
+    if (conStatus == CHARGING && current_above_2A) {
+        // Increment counter each 100 ms call
+        blink_counter++;
+        if (blink_counter >= 5) { 
+            charging_led_state = !charging_led_state;  // toggle
+            blink_counter = 0;  // reset
+        }
+        gpio_set_level(CS_GUNA_LED, charging_led_state);
+    }
+    else if (conStatus == FINISHING ||
+            (conStatus == CHARGING &&
+             (s->cp_state == CP_STATE_B || !current_above_2A)))
+    {
+        // Turn OFF charging LEDs
+        gpio_set_level(CS_GUNA_LED, 0);
+        charging_led_state = false;
+        blink_counter = 0;
+    }
+    else {
+        gpio_set_level(CS_GUNA_LED, 0);
+        charging_led_state = false;
+        blink_counter = 0;
+    }
+
+    // ---------- 3. Internet LED ----------
+    if ( InternetConnectionStatus == 1 && webSocketConnectionStatus == 1) {
+        gpio_set_level(INTERNET_LED, 1);
+    } else {
+        gpio_set_level(INTERNET_LED, 0);
+    }
+}
+
 void config_rfid_system(const char *rfidTag,int swipeCount)
 {
     if(swipeCount == 1)
@@ -1115,7 +1340,7 @@ void config_rfid_system(const char *rfidTag,int swipeCount)
 }
 
 // Function to determine system state based on RFID configurations
-rfidActiveEnum getSystemActiveState(bool value1, bool value2) 
+rfidActiveEnum getSystemActiveState(bool value1, bool value2,connector_status_t status) 
 {
     uint8_t active = INACTIVE;
 
@@ -1127,6 +1352,9 @@ rfidActiveEnum getSystemActiveState(bool value1, bool value2)
     else if(value2) {
         active = ACTIVE_WITH_CONFIGURATION_2;
         //Need to add the condition for connector Status
+    }
+    else if(status == AVAILABLE || status == CHARGING){
+        active = ACTIVE_WITH_CONNECTOR_STATUS;
     }
     else {
         active = INACTIVE;
@@ -1155,6 +1383,7 @@ void app_main(void)
     
     //Load the First Time Configuration From NVS
     load_first_time_config_from_nvs();
+    strcpy(firstTimeConfigData.totalRatedPowerValue, "7.4");
 
     ble_init();  //✅ BLE always runs (pinned to Core 0)
 
@@ -1185,6 +1414,8 @@ void app_main(void)
         ESP_LOGW("CONFIG", "First Time Configuration done. Initializing peripherals...");
         load_security_setting_from_nvs();   // Read all saved config data
         load_limit_setting_from_nvs();      //Read all the Saved Limit Settings
+        fetch_rfid_from_nvs();              //Read the RFID tags 
+        read_session_energy_from_nvs(&energy_read);
 
         /**
          * Offline Mode Configuration (retrieved from NVS):
@@ -1253,9 +1484,15 @@ void app_main(void)
         //UART Initialization for OCPP Communication & RFID Communication
         init_uart(EM18_UART_PORT, EM18_UART_TXD, EM18_UART_RXD, 9600); // RFID UART
 
-        //Create a mutex for LLC Data IPC
-        mutex_handle = xSemaphoreCreateMutex();
-        if (mutex_handle == NULL) {
+        //Create a mutex for RFID Data from Core1
+        rfid_handle = xSemaphoreCreateMutex();
+        if (rfid_handle == NULL) {
+            ESP_LOGE("MUTEX", "Failed to create LLC Data mutex");
+        }
+
+        //Create a mutex for CAN Data from Core1
+        can_handle = xSemaphoreCreateMutex();
+        if (can_handle == NULL) {
             ESP_LOGE("MUTEX", "Failed to create LLC Data mutex");
         }
 
@@ -1268,7 +1505,6 @@ void app_main(void)
          * - BLE Host Task → already pinned to Core 0 inside ble_init()
          */
         xTaskCreatePinnedToCore(main_task, "main_task", 4096, NULL, 5, &main_task_handle, 0);
-
         xTaskCreatePinnedToCore(can_task, "can_task", 2048, NULL, 5, &can_task_handle, 1);
         xTaskCreatePinnedToCore(uart_rfid_rx_task, "rfid_task", 4096, NULL, 1, &rfid_task_handle, 1);
 

@@ -284,30 +284,48 @@ void fetch_rfid_from_nvs(void) {
     }
 
     // --- RFID Tag 0 ---
-    size_t required_size = sizeof(rfid_data.rfid_tag[0]);
-    err = nvs_get_str(handle, "rfid_tag0", (char*)rfid_data.rfid_tag[0], &required_size);
+    size_t required_size = sizeof(rfid_data.rfid_tag_nvs[0]);
+    err = nvs_get_str(handle, "rfid_tag0", (char*)rfid_data.rfid_tag_nvs[0], &required_size);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGW("RFID", "No RFID tag0 found in NVS");
-        rfid_data.rfid_tag[0][0] = '\0'; // empty string
+        rfid_data.rfid_tag_nvs[0][0] = '\0'; // empty string
     } else if (err != ESP_OK) {
         ESP_LOGE("RFID", "Failed to fetch tag0: %s", esp_err_to_name(err));
-        rfid_data.rfid_tag[0][0] = '\0';
+        rfid_data.rfid_tag_nvs[0][0] = '\0';
     } else {
-        ESP_LOGI("RFID", "Loaded RFID tag0: %s", rfid_data.rfid_tag[0]);
+        ESP_LOGI("RFID", "Loaded RFID tag0: %s", rfid_data.rfid_tag_nvs[0]);
     }
 
     // --- RFID Tag 1 ---
-    required_size = sizeof(rfid_data.rfid_tag[1]);
-    err = nvs_get_str(handle, "rfid_tag1", (char*)rfid_data.rfid_tag[1], &required_size);
+    required_size = sizeof(rfid_data.rfid_tag_nvs[1]);
+    err = nvs_get_str(handle, "rfid_tag1", (char*)rfid_data.rfid_tag_nvs[1], &required_size);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGW("RFID", "No RFID tag1 found in NVS");
-        rfid_data.rfid_tag[1][0] = '\0';
+        rfid_data.rfid_tag_nvs[1][0] = '\0';
     } else if (err != ESP_OK) {
         ESP_LOGE("RFID", "Failed to fetch tag1: %s", esp_err_to_name(err));
-        rfid_data.rfid_tag[1][0] = '\0';
+        rfid_data.rfid_tag_nvs[1][0] = '\0';
     } else {
-        ESP_LOGI("RFID", "Loaded RFID tag1: %s", rfid_data.rfid_tag[1]);
+        ESP_LOGI("RFID", "Loaded RFID tag1: %s", rfid_data.rfid_tag_nvs[1]);
     }
 
     nvs_close(handle);
+}
+
+esp_err_t read_session_energy_from_nvs(float *energy_kWh)
+{
+    nvs_handle_t nvs_handle;
+    esp_err_t err;
+
+    // Open NVS in read-only mode
+    err = nvs_open("sessionkWh", NVS_READONLY, &nvs_handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    size_t required_size = sizeof(float);
+    err = nvs_get_blob(nvs_handle, "session_energy", energy_kWh, &required_size);
+
+    nvs_close(nvs_handle);
+    return err;
 }

@@ -8,6 +8,7 @@
 #define TX_GPIO_NUM 32                                      // TWAI TX Pin
 #define RX_GPIO_NUM 33                                      // TWAI RX Pin
 
+int counterAck = 0;
 uint8_t counterCAN = 0;
 uint8_t counterCANStatus = 0;
 bool canStatus = false;
@@ -46,6 +47,11 @@ void receive_can_message() {
                         Data_Sensed_LLC.phaseB_voltage = ((rx_msg.data[3] << 8) | rx_msg.data[4]) / 10.0f;
                         Data_Sensed_LLC.phaseC_voltage = ((rx_msg.data[5] << 8) | rx_msg.data[6]) / 10.0f;
                         Data_Sensed_LLC.temperature = rx_msg.data[7];  // Temperature in Celsius
+                        // ESP_LOGI("CAN_RX", "Voltages: A=%.1f, B=%.1f, C=%.1f, Temp=%d",
+                        //             Data_Sensed_LLC.phaseA_voltage,
+                        //             Data_Sensed_LLC.phaseB_voltage,
+                        //             Data_Sensed_LLC.phaseC_voltage,
+                        //             Data_Sensed_LLC.temperature);
                         Data_Sensed_LLC.llcDataStatus.seq1_received = true;
                         seq = 0;
                         break;
@@ -54,7 +60,10 @@ void receive_can_message() {
                         Data_Sensed_LLC.phaseA_current = ((rx_msg.data[1] << 8) | rx_msg.data[2]) / 10.0f;
                         Data_Sensed_LLC.phaseB_current = ((rx_msg.data[3] << 8) | rx_msg.data[4]) / 10.0f;
                         Data_Sensed_LLC.phaseC_current = ((rx_msg.data[5] << 8) | rx_msg.data[6]) / 10.0f;
-                    
+                        // ESP_LOGI("CAN_RX", "Currents: A=%.1f, B=%.1f, C=%.1f",
+                        //             Data_Sensed_LLC.phaseA_current,
+                        //             Data_Sensed_LLC.phaseB_current,
+                        //             Data_Sensed_LLC.phaseC_current);
                         //Extract only 1-bit (LSB) from byte 7
                         uint8_t statusByte = rx_msg.data[7];
                         //ESP_LOGI("CAN", "Received Status Byte: 0x%02X", statusByte);
@@ -71,7 +80,13 @@ void receive_can_message() {
                         Data_Sensed_LLC.duty_cycle      = rx_msg.data[4];
                         Data_Sensed_LLC.connector_state = rx_msg.data[5];
                         Data_Sensed_LLC.instantaneous_power = ((rx_msg.data[6] << 8) | rx_msg.data[7]);
-                        //ESP_LOGI(tag, "Power: %.2f W", Data_Sensed_LLC.instantaneous_power);
+                        // ESP_LOGI("CAN_RX","Seq3 → RCMU=%.1f, NE=%.1fV, CP=%d, Duty=%.1f, ConnState=%d, Power=%.1fW",
+                        //             Data_Sensed_LLC.rcmu,
+                        //             Data_Sensed_LLC.ne_voltage,
+                        //             Data_Sensed_LLC.cp_state,
+                        //             Data_Sensed_LLC.duty_cycle,
+                        //             Data_Sensed_LLC.connector_state,
+                        //             Data_Sensed_LLC.instantaneous_power);
                         Data_Sensed_LLC.llcDataStatus.seq3_received = true;
                         seq = 0;
                         break;
@@ -79,7 +94,7 @@ void receive_can_message() {
                     case 4:
                     //data coming in 2 bytes
                         Data_Sensed_LLC.energyPerMinute = ((rx_msg.data[1] << 8) | rx_msg.data[2]) / 100.0f; // Convert to float
-                        //ESP_LOGI(tag, "Energy Per Minute: %.2f Wh", Data_Sensed_LLC.energyPerMinute);
+                        ESP_LOGI(tag, "Energy Per Minute: %.2f Wh", Data_Sensed_LLC.energyPerMinute);
                         Data_Sensed_LLC.llcDataStatus.seq4_received = true;
                         break;
 
@@ -95,6 +110,31 @@ void receive_can_message() {
     else {
         if(canStatus == false)
             counterCANStatus++;
+    }
+}
+
+// Can Transmission Message for Acknowledgement
+void send_can_ack(uint32_t id, uint8_t *data, size_t len){
+    twai_message_t message;
+    message.extd = 0;
+    message.identifier = id;  
+    message.extd = 0;
+    message.data_length_code = len;
+    message.rtr = 0;
+    
+    // Copy data into the message structure
+    for (size_t i = 0; i < len; i++) {
+        message.data[i] = data[i];
+    }
+    
+    if (twai_transmit(&message, pdMS_TO_TICKS(0)) == ESP_OK) {
+
+        if(data[0] == 3){
+            counterAck++;
+        }
+        //ESP_LOGW("EXAMPLE_TAG", "Message Transmitted: ID=0x%" PRIx32 ", DLC=%d", message.identifier, message.data_length_code);
+    } else {
+        //ESP_LOGW(EXAMPLE_TAG, "Failed to transmit message.");
     }
 }
 
@@ -143,21 +183,8 @@ void can_task(void *arg)
     while (1) {
         // Block until ISR sends notification
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-
-        counterCAN++;
-        //Receive CAN message
-        receive_can_message();
-
-        //Condition to Check the CAN Status -- 
-        if(counterCANStatus == 2000){
-            canStatus = false;
-            counterCANStatus = 0;
-            ESP_LOGI("CAN","Can Failure");
-        }
-
-
         //Mutex to be Added for The IPC Communication
-         if(xSemaphoreTake(mutex_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
+         if(xSemaphoreTake(can_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
             // ---- Critical Section ----
             memcpy(&Data_Sensed_LLC_IPC, &Data_Sensed_LLC, sizeof(Data_Sensed_LLC));
             memcpy(&connectorConfigurationCore1, &connectorConfigurationIPC, sizeof(connectorConfigurationIPC));
@@ -168,10 +195,22 @@ void can_task(void *arg)
             connectorConfigurationCore1.evse_state = connectorConfigurationIPC.evse_state;
             //CAN Status Exchanged 
             canStatusIPC = canStatus;
+           // Data_Sensed_LLC_IPC.instantaneous_power = Data_Sensed_LLC.instantaneous_power;
+            //Data_Sensed_LLC_IPC.energyPerMinute = Data_Sensed_LLC.energyPerMinute;
             // ---- End Critical Section ----
-            xSemaphoreGive(mutex_handle);
+            xSemaphoreGive(can_handle);
         } else {
             //ESP_LOGW("MUTEX", "Timeout: Couldn't take mutex for IPC copy in CAN Task");
+        }
+        
+        counterCAN++;
+        //Receive CAN message
+        receive_can_message();
+
+        //Condition to Check the CAN Status -- 
+        if(counterCANStatus == 2000){
+            canStatus = false;
+            counterCANStatus = 0;
         }
 
         if(counterCAN == 100){
@@ -180,6 +219,21 @@ void can_task(void *arg)
                                     firstTimeConfigDataCore1.noOfPhases,
                                     connectorConfigurationCore1.authenticationFlag);
             counterCAN = 0;
+        }
+
+        //Code to Send Acknowledgement to the LLC for Energy Meter Value
+        if(Data_Sensed_LLC.llcDataStatus.seq4_received == true)
+        {
+            uint8_t data[8] = {0};
+            data[0] = 0x04;                      // Sequence number = 4
+            data[1] = 0xA5;        
+          
+            for (int i = 2; i < 8; i++) {
+                data[i] = 0xFF;
+            }
+
+            send_can_ack(0x41, data, 8);
+            Data_Sensed_LLC.llcDataStatus.seq4_received = false;
         }
     }
 }
