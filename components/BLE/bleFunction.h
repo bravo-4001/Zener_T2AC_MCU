@@ -108,6 +108,7 @@ extern uint16_t notify_session_Log_handle;
 extern uint16_t notify_first_time_handle;
 extern uint16_t notify_security_setting_handle;
 extern uint16_t notify_rfid_setting_handle;
+extern uint16_t notify_charging_session_handle;
 
 extern void ble_init(void);
 extern void ble_wifi_bridge_init(void);

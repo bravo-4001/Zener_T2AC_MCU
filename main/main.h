@@ -38,7 +38,7 @@
 #include "../components/wifi_mgr/wifi_task.h"
 #include "../components/wifi_mgr/wifi_globals.h"
 #include "../components/wifi_mgr/wifi_storage.h"
-
+#include "../components/TimestampUtils/timestampUtils.h"
 
 //GPIO definitions used in the project 
 #define EMERGENCY_STOP_PRESS GPIO_NUM_2
@@ -87,6 +87,7 @@ extern TaskHandle_t can_task_handle;
 extern TaskHandle_t main_task_handle;
 extern TaskHandle_t wifi_task_handler;
 extern TaskHandle_t rfid_task_handle;
+extern TaskHandle_t ocpp_task_handle;
 extern SemaphoreHandle_t rfid_handle;
 extern SemaphoreHandle_t can_handle;
 
@@ -96,9 +97,9 @@ extern bool wifi_initialised;
 extern bool internet_connected;
 extern bool temporarywifiInitialisedCalled;
 extern uint8_t indicateToBLEScanDone;
-
 extern char connected_ssid[32];
 extern char connected_password[32];
+
 extern char rfid_tapped_core0[15];
 extern char rfid_tapped_IPC[15];
 extern uint8_t rfid_swipe_count_core0;
@@ -108,6 +109,18 @@ extern bool rfidTagConfiguration2ON ;
 extern uint8_t rfidActive;
 extern uint8_t rfidActiveIPC;
 extern uint8_t rfidActiveCore1;
+extern bool resetRFIDSwipeCountCore0 ;
+extern bool resetRFIDSwipeCountIPC ;
+extern bool resetRFIDSwipeCountCore1 ;
+extern bool rfidTag1ReceivedCore0 ;
+extern bool rfidTag1ReceivedIPC ;
+extern bool rfidTag1ReceivedCore1 ;
+extern bool rfidTag0ReceivedCore0 ;
+extern bool rfidTag0ReceivedIPC ;
+extern bool rfidTag0ReceivedCore1 ;
+extern bool decrementRFIDswipecountCore0 ;
+extern bool decrementRFIDswipecountIPC ;
+extern bool decrementRFIDswipecountCore1 ;
 
 extern uint8_t canStatusCore0;
 extern uint8_t canStatusIPC;
@@ -125,13 +138,36 @@ extern bool fault;
 extern char offlinePinFromUser[10];
 
 //Boolean Variables for OCPP Controller 
-extern bool remoteStartStatusFromOCPPServer ;
 extern bool authorizeConfirmationAcceptedFromOCPPServer ;
 
 //Boolean Variable for Charging Termination 
 extern bool localGracefulTerminationByUser ;
 extern bool localGracefulTerminationByEV  ;
 extern bool remoteStopFromOCPPServer ;
+
+//Value to be written for Reading Time 
+extern char dateTimeValue[80];
+extern char dateTimeValueIPC[80];
+extern char dateTimeValueCore1[80];
+
+extern bool energyReceivedCore1;
+extern bool energyReceivedIPC;
+extern bool energyReceivedCore0;
+
+extern bool saveEnergyDataCore1;
+extern bool saveEnergyDataIPC;
+extern bool saveEnergyDataCore0;
+
+extern bool energyDataSavedCore0;
+
+extern char errorCode[8][90];
+extern char connectorStatus[7][25];
+extern bool resetSentForSyncToOcpp;
+
+extern float energy_read;
+extern float sessionWh;
+extern uint8_t testCounterCAN;
+extern bool bleInitiated;
 
 //Enums Definition
 typedef uint8_t faultStatusEnum;
@@ -147,21 +183,23 @@ typedef enum {
     FINISHING,
     PREPARING
 } connector_status_t;
+extern connector_status_t prev_status;
+extern connector_status_t new_status;
 
 typedef enum { UNAV_NONE=0, UNAV_SERVER_SET, UNAV_NO_WS_NO_LOCAL } unavail_reason_t;
 
 typedef uint8_t faultDescriptionEnum;
 enum{
-    NO_FAULT = 1,
-    EMERGENCY_STOP = 2,
-    //More to be Added 
-    FAULT_CP_E,
+    NO_FAULT = 0,
     FAULT_GRID_V,
-    FAULT_GRID_I,
-    FAULT_NE_V,
+    EMERGENCY_STOP,
+    FAULT_CAN,
+    FAULT_CP_E,
     FAULT_RCMU_I,
-    FAULT_CAN
+    FAULT_NE_V,
+    FAULT_GRID_I,
 };
+extern faultDescriptionEnum faultReason;
 
 typedef uint8_t cpStateEnum;
 enum{
@@ -303,7 +341,7 @@ enum {
     reasonCANAFailed = 21,                // Internal CAN bus A communication failure (optional)
     reasonCANBFailed = 22,                // Internal CAN bus B communication failure (optional)
     reasonEV = 23,                        // EV signaled error or disconnected unexpectedly
-    reasonMobileApp = 26,                 // Charging stopped from mobile application
+    reasonRemoteStop = 26,                 // Charging stopped from mobile application via Remote Stop
     reasonRFID = 27,                      // RFID card used to stop charging
     reasonResetReceivedFromServer = 28,   // Remote stop/reset command via OCPP
     reasonChargingComplete = 30,          // EV requested stop or SOC full
@@ -314,7 +352,7 @@ enum {
     tcpConnectionClosed = 102,            // TCP session (e.g., OCPP) closed unexpectedly
     ethLinkDownDetected = 104             // Ethernet cable unplugged or network down
 };
-
+extern StopReasonAC stopReason;
 // RFID ACTIVE ENUMS Defintion
 typedef uint8_t rfidActiveEnum;
 enum{
@@ -324,6 +362,14 @@ enum{
     ACTIVE_WITH_CONNECTOR_STATUS
 };
 
+//Enum to be sent in the OCPP Data
+typedef uint8_t changeAvalabilityEnum;
+enum{
+    INOPERATIVE = 0,
+    OPERATIVE
+};
+extern changeAvalabilityEnum changeAvailabiltyFromServer1;
+extern changeAvalabilityEnum changeAvailabiltyFromServer2;
 
 // Macro for WiFi Service
 #define DISABLE 1
@@ -438,6 +484,12 @@ typedef struct{
 }limitConfig_t;
 extern limitConfig_t limitConfigData;
 
+//Structure for Charging Session 
+typedef struct{
+    uint8_t connectorId;
+    char pinValue[10]; 
+}chargingSession_t;
+extern chargingSession_t chargingSessionData;
 
 //WiFi Service Structure  
 typedef struct {
@@ -463,5 +515,10 @@ typedef struct {
 
 } WiFiServiceLocalStruct;
 extern WiFiServiceLocalStruct WiFiServiceLocal;
+
+extern void initOcppUartAndCreateTask();
+
+#define MCU_COMM_TAG "OCPP_COMM"
+#define OCPP_DATA_TAG "OCPP_DATA"
 
 #endif

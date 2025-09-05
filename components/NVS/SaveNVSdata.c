@@ -1,5 +1,6 @@
 
 #include "../../main/main.h"
+#include "../ocppUartComm/ocppUart.h"
 
 char *SAVE_TAG = "Save_NVS";
 #define WIFI_NAMESPACE "wifi_creds"
@@ -246,12 +247,15 @@ esp_err_t save_session_energy_to_nvs(float energy_kWh)
     nvs_handle_t nvs_handle;
     esp_err_t err;
 
+    // Convert float -> int (e.g., keep 3 decimal places)
+    int32_t energy_scaled = (int32_t)(energy_kWh);
+
     // Open NVS in read-write mode
-    err = nvs_open("sessionkWh", NVS_READWRITE, &nvs_handle);
+    err = nvs_open("sessionWh", NVS_READWRITE, &nvs_handle);
     if (err != ESP_OK) return err;
 
     // Save float as a blob (since NVS doesn't support float directly)
-    err = nvs_set_blob(nvs_handle, "session_energy", &energy_kWh, sizeof(energy_kWh));
+    err = nvs_set_i32(nvs_handle, "session_energy", energy_scaled);
     if (err == ESP_OK) {
         err = nvs_commit(nvs_handle);  // Commit changes
     }

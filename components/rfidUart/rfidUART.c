@@ -21,7 +21,7 @@ detected, then DO NOTHING. Just ignore the swipe.*/
 #include "rfidUART.h"
 #include "../../main/main.h"
 
-static const char *TAG = "EM18";
+static const char *TAG = "RFID";
 uint8_t rfid_swipe_count = 0; // Counter for RFID swipes
 char rfid_tag1[15] = {0};// Array to store first RFID tag
 char rfid_tag2[15] = {0};// Array to store second RFID tag
@@ -57,55 +57,82 @@ void uart_rfid_rx_task(void *pvParameters){
         int length = 0;
         //Mutex for exchanging RFID count 
         if(xSemaphoreTake(rfid_handle, pdMS_TO_TICKS(0)) == pdTRUE) {
-            // ---- Critical Section ----
-            memcpy(rfid_ipc.rfid_tag[0], rfid_tag1, sizeof(rfid_ipc.rfid_tag[0]));
-            memcpy(rfid_ipc.rfid_tag[1], rfid_tag2, sizeof(rfid_ipc.rfid_tag[1]));
+            //---------- Critical Section ----------------
+            memcpy(rfid_ipc.rfid_tag[0], rfid_tag1, sizeof(rfid_ipc.rfid_tag[0])); 
+            memcpy(rfid_ipc.rfid_tag[1], rfid_tag2, sizeof(rfid_ipc.rfid_tag[1])); 
             rfidActiveCore1 = rfidActiveIPC;
             rfid_swipe_count_ipc = rfid_swipe_count;
+            resetRFIDSwipeCountCore1 = resetRFIDSwipeCountIPC;
+            rfidTag0ReceivedCore1 = rfidTag0ReceivedIPC;
+            decrementRFIDswipecountCore1 = decrementRFIDswipecountIPC;
+            if(decrementRFIDswipecountCore1 == true)
+                rfid_swipe_count = 1;
+
+            if(rfidTag0ReceivedCore1 == true){
+                memset(rfid_tag1, 0, sizeof(rfid_tag1)); 
+            }
+            rfidTag1ReceivedCore1 = rfidTag1ReceivedIPC;
+            
+            if(rfidTag1ReceivedCore1 == true){
+                memset(rfid_tag2, 0, sizeof(rfid_tag2)); 
+            }
+            
+            if(resetRFIDSwipeCountCore1 == true){
+                ESP_LOGW("RFID", "Reset Received from CORE 0");
+                memset(rfid_tag1, 0, sizeof(rfid_tag1));
+                memset(rfid_tag1, 0, sizeof(rfid_tag1));
+                rfid_swipe_count = 0;
+            }
+            
             //mutex changes 
-            if(rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_1 || ACTIVE_WITH_CONFIGURATION_2 ){
-                if(rfid_swipe_count == 1)
+            if(rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_1 || rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_2)
+            {
+                if(rfid_swipe_count == 1){
+                    ESP_LOGW("RFID", "Resetting RFID SWIPE COUNT due to Configuration");
                     rfid_swipe_count = 0;
+                }
             }
-            else if(rfidActiveCore1 == ACTIVE_WITH_CONNECTOR_STATUS){
-                if(rfid_swipe_count == 2)
-                    rfid_swipe_count = 0;
-            }
+            // else if(rfidActiveCore1 == ACTIVE_WITH_CONNECTOR_STATUS){
+            //     if(rfid_swipe_count == 2){
+            //         ESP_LOGW("RFID", "Resetting RFID SWIPE COUNT due to count 2 Detected");
+            //         rfid_swipe_count = 0;
+            //     }
+            // }
 
             // ---- End Critical Section ----
             xSemaphoreGive(rfid_handle);
         } else {
             ESP_LOGW("MUTEX", "Timeout: Couldn't take mutex for IPC copy inside RFID task");
         }
+        
+
         uart_get_buffered_data_len(EM18_UART_PORT, (size_t*)&length);
         if (length > 4 && length <= 14) {
             const int rxBytes = uart_read_bytes(EM18_UART_PORT, UART1_data, sizeof(UART1_data) - 1, pdMS_TO_TICKS(100));
             if (rxBytes >= 4 && rxBytes <= 14) {
                 UART1_data[rxBytes] = '\0'; // Null-terminate the string
                 ESP_LOGI(RFID_RX_TASK_TAG, "Received %d bytes: '%s'", rxBytes, UART1_data);
-            
-            ESP_LOGI("Main","the value of rfidActive uart %u",rfidActiveCore1);
+                ESP_LOGI("RFID","the value of rfidActive uart %u",rfidActiveCore1);
 
             if(rfidActiveCore1 == ACTIVE_WITH_CONNECTOR_STATUS)
             {
                 // Process the received RFID tag
                 if (rfid_swipe_count == 0) {
                     strcpy(rfid_tag1, (char*)UART1_data);
-                    // rfid_tag1[strlen(rfid_tag1)] = '\0'; // Ensure null-termination
                     rfid_swipe_count = 1;
-                    ESP_LOGI(TAG, "RFID Tag 1 set to: %s", rfid_tag1);
+                    ESP_LOGI(TAG, "\033[0;34mRfid Swipe Count value %d\033[0m", rfid_swipe_count);
+                    ESP_LOGI(TAG, "\033[0;34mIn ACTIVE_WITH_CONNECTOR_STATUS RFID Tag 1 set to: %s\033[0m", rfid_tag1);
                 } 
                 else if (rfid_swipe_count == 1) {
                     strcpy(rfid_tag2, (char*)UART1_data);
-                    //rfid_tag2[strlen(rfid_tag2)] = '\0'; // Ensure null-termination
                     rfid_swipe_count = 2;
-                    ESP_LOGI(TAG, "RFID Tag 2 set to: %s", rfid_tag2);
+                    ESP_LOGI(TAG, "Rfid Swipe Count value %d",rfid_swipe_count);
+                    ESP_LOGI(TAG, "\033[0;34mIn ACTIVE_WITH_CONNECTOR_STATUS RFID Tag 2 set to: %s\033[0m", rfid_tag2);
                 }
                 else {
                     ESP_LOGI(TAG, "RFID swipe ignored. Both tags already set.");
                 }
             }
-
             else if(rfidActiveCore1 == ACTIVE_WITH_CONFIGURATION_1)
             {
                 // Process the received RFID tag
@@ -125,7 +152,8 @@ void uart_rfid_rx_task(void *pvParameters){
                 } 
             }
         }
-    }
+     }
+        //ESP_LOGI("RFID","RFID_SWIPE_COUNT is %d",rfid_swipe_count);
         vTaskDelay(200); // Delay to prevent task hogging CPU
     }
 }

@@ -94,7 +94,7 @@ void receive_can_message() {
                     case 4:
                     //data coming in 2 bytes
                         Data_Sensed_LLC.energyPerMinute = ((rx_msg.data[1] << 8) | rx_msg.data[2]) / 100.0f; // Convert to float
-                        ESP_LOGI(tag, "Energy Per Minute: %.2f Wh", Data_Sensed_LLC.energyPerMinute);
+                       // ESP_LOGI(tag, "Energy Per Minute: %.2f Wh", Data_Sensed_LLC.energyPerMinute);
                         Data_Sensed_LLC.llcDataStatus.seq4_received = true;
                         break;
 
@@ -195,8 +195,9 @@ void can_task(void *arg)
             connectorConfigurationCore1.evse_state = connectorConfigurationIPC.evse_state;
             //CAN Status Exchanged 
             canStatusIPC = canStatus;
-           // Data_Sensed_LLC_IPC.instantaneous_power = Data_Sensed_LLC.instantaneous_power;
-            //Data_Sensed_LLC_IPC.energyPerMinute = Data_Sensed_LLC.energyPerMinute;
+            saveEnergyDataIPC = saveEnergyDataCore1;
+            energyReceivedCore1 = energyReceivedIPC;
+
             // ---- End Critical Section ----
             xSemaphoreGive(can_handle);
         } else {
@@ -224,6 +225,8 @@ void can_task(void *arg)
         //Code to Send Acknowledgement to the LLC for Energy Meter Value
         if(Data_Sensed_LLC.llcDataStatus.seq4_received == true)
         {
+            testCounterCAN++;
+            saveEnergyDataCore1 = true;
             uint8_t data[8] = {0};
             data[0] = 0x04;                      // Sequence number = 4
             data[1] = 0xA5;        
@@ -235,5 +238,7 @@ void can_task(void *arg)
             send_can_ack(0x41, data, 8);
             Data_Sensed_LLC.llcDataStatus.seq4_received = false;
         }
+        if(energyReceivedCore1 == true)
+            saveEnergyDataCore1 = false;
     }
 }

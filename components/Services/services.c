@@ -35,6 +35,7 @@ int  s_conn_poll_attempts = 0;
 #define SECURITY_TAG        "Security_Config"
 static const char *BLE_TAG = "Service";
 static const char *RFID_TAG = "RFID";
+static const char *CHARGE_TAG = "Charging_Ses";
 
 //Added by Dhruv 
 uint8_t notification_state = NOT_SET;
@@ -235,6 +236,56 @@ void send_rfid_setting_notification(char* str_rfid, uint16_t conn_handle, uint16
 
 //Notify for RFID Save Status
 void send_rfid_nvs_notification(uint16_t conn_handle, uint16_t chr_val_handle, uint8_t command_id, uint8_t status) {
+    uint8_t notify_data[2];
+    notify_data[0] = command_id;
+    notify_data[1] = status;
+
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(notify_data, sizeof(notify_data));
+    if (!om) {
+        ESP_LOGE(BLE_TAG, "Failed to allocate mbuf for security setting notification");
+        return;
+    }
+
+    int rc = ble_gatts_notify_custom(conn_handle, chr_val_handle, om);
+    if (rc != 0) {
+        ESP_LOGE(BLE_TAG, "Notification failed for handle 0x%04X: rc=%d", chr_val_handle, rc);
+    } else {
+        ESP_LOGI(BLE_TAG, "Security setting notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
+    }
+}
+
+//Notify Functions for CHARGING SESSION
+//Function to Notify the App for charging session
+void send_charging_session_notification_start_charging(uint16_t conn_handle, uint16_t chr_val_handle, uint8_t command_id, uint8_t status) {
+    uint8_t notify_data[4];  // Max size including optional FTU byte
+    uint8_t notify_len = 2;  // Start with command_id and status
+
+    notify_data[0] = command_id;
+    notify_data[1] = status;
+
+    if (status == 1) {  // Only send FTU byte when status is 1
+        ESP_LOGI("SERVICE","Entered Inside Status");
+        notify_data[2] = (securitySetting.ftuMode == ENABLED) ? 0x01 : 0x00;
+        notify_len = 3;
+    }
+
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(notify_data, notify_len);
+    if (!om) {
+        ESP_LOGE(BLE_TAG, "Failed to allocate mbuf for charging session notification");
+        return;
+    }
+
+    int rc = ble_gatts_notify_custom(conn_handle, chr_val_handle, om);
+    if (rc != 0) {
+        ESP_LOGE(BLE_TAG, "Notification failed for handle 0x%04X: rc=%d", chr_val_handle, rc);
+    } else {
+        ESP_LOGI(BLE_TAG, "Charging session notification sent: Cmd=0x%02X, Status=%d, FTU=%s",
+                 command_id, status,
+                 (status == 0x01) ? ((securitySetting.ftuMode == ENABLED) ? "Enabled" : "Disabled") : "N/A");
+    }
+}
+
+void send_charging_session_notification_other(uint16_t conn_handle, uint16_t chr_val_handle, uint8_t command_id, uint8_t status) {
     uint8_t notify_data[2];
     notify_data[0] = command_id;
     notify_data[1] = status;
@@ -466,8 +517,8 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                         connectionConfiguration.tariff_str[tariff_len] = '\0';
                         ESP_LOGW("Debug1","The value of Tarrif Amount is %s",connectionConfiguration.tariff_str);
 
-                        //firstTimeBootUpFlag = 1;
                         save_server_settings_to_nvs();
+                        data.url = FORM_MSG;
                         send_config_status_notification(conn_handle, notify_connection_Config_handle, SET_URL_COMMAND, 1);
                     } 
                     else 
@@ -798,7 +849,7 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                             else if (securitySetting.ftuMode == DISABLED)
                             {
                                 connectorConfiguration.authenticationFlag = 0; // Disable authentication
-                                ESP_LOGE("AUTH_DEBUG", "In SERVICES authontication flag is zero\n");
+                                //ESP_LOGE("AUTH_DEBUG", "In SERVICES authontication flag is zero\n");
                                 //save_config_to_nvs();
                                 ESP_LOGI(SECURITY_TAG, "Authentication Disabled for conn_handle=%d", conn_handle);
                             }
@@ -813,24 +864,9 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                             securitySetting.chargerMode = ctxt->om->om_data[index1++];
                             ESP_LOGI(SECURITY_TAG, "\033[95msecuritySetting.chargerMode %d\033[0m", securitySetting.chargerMode);
                             
-                            if(securitySetting.chargerMode == ONLINE)
-                            {
-                                if(load_wifi_credentials_nvs(connected_ssid, sizeof(connected_ssid), connected_password, sizeof(connected_password)) == ESP_OK) 
-                                {
-                                    ESP_LOGI("WiFi", "SSID: %s", connected_ssid);
-                                    ESP_LOGI("WiFi", "Password: %s", connected_password);
-                                }else {
-                                    ESP_LOGW("WiFi", "No credentials found in NVS");
-                                }
-                                load_server_settings_from_nvs();
-                                //Initialize the wifi service
-                                vTaskDelay(pdMS_TO_TICKS(100));
-                                esp_restart();
-                               // xTaskCreatePinnedToCore(wifi_task, "wifi_task", 4096, NULL, 1, &wifi_task_handler, 0);
-                            }
-
-                            //Saving the Settings to NVS
                             save_security_setting_to_nvs();
+                            //Initialize the wifi service
+                            
                             send_security_setting_notification(conn_handle, notify_security_setting_handle, SET_SECURITY_SETTING, 1);
                             break;
 
@@ -855,19 +891,19 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
             if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
 
                 fetch_rfid_from_nvs();
-                uint8_t payload[64];   // adjust size if your tags can be bigger
+                uint8_t payload[128];   // adjust size if your tags can be bigger
                 int index = 0;
                 
                 // --- RFID1 ---
-                uint8_t rfid1_len = strlen((char*)rfid_data.rfid_tag[0]);   // or store actual len when you save
+                uint8_t rfid1_len = strlen((char*)rfid_data.rfid_tag_nvs[0]);   // or store actual len when you save
                 payload[index++] = rfid1_len;
-                memcpy(&payload[index], rfid_data.rfid_tag[0], rfid1_len);
+                memcpy(&payload[index], rfid_data.rfid_tag_nvs[0], rfid1_len);
                 index += rfid1_len;
 
                 // --- RFID2 ---
-                uint8_t rfid2_len = strlen((char*)rfid_data.rfid_tag[1]);
+                uint8_t rfid2_len = strlen((char*)rfid_data.rfid_tag_nvs[1]);
                 payload[index++] = rfid2_len;
-                memcpy(&payload[index], rfid_data.rfid_tag[1], rfid2_len);
+                memcpy(&payload[index], rfid_data.rfid_tag_nvs[1], rfid2_len);
                 index += rfid2_len;
 
                 // Append to BLE response buffer
@@ -1172,3 +1208,108 @@ int wifi_svr(uint16_t conn_handle, uint16_t attr_handle,struct ble_gatt_access_c
     } // END switch
 }
 
+//Charging Session Service
+int charging_session_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    uint16_t uuid16;
+    int rc;
+    uint8_t payload[185] = {0};
+    uuid16 = extract_uuid16_from_thrpt_uuid128(ctxt->chr->uuid);
+    assert(uuid16 != 0);
+
+    switch (uuid16)
+    {
+        case CHARGING_CHR:
+        {
+            if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR)
+            {
+                 if (ctxt->om->om_len < 1)
+                {
+                    return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;  // Indicate that this is invalid case and returns
+                }
+                uint8_t cmd = ctxt->om->om_data[0];
+                switch (cmd)
+                {
+                    case START_CHARGING:
+                    {
+                        uint8_t connectorId_len = ctxt->om->om_data[1]; //It would always be 1 byte 
+                        if(connectorId_len == 0){
+                            ESP_LOGE(CHARGE_TAG, "Invalid connectorId_len: %d", connectorId_len);
+                            return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+                        }
+                        chargingSessionData.connectorId = ctxt->om->om_data[2];
+                        ESP_LOGI(CHARGE_TAG, "\033[0;36mReceived START_CHARGING command for connectorId: %d\033[0m", chargingSessionData.connectorId);
+                        ESP_LOGI(CHARGE_TAG,"\033[0;36mInside the Services the New Status is %d\033[0m",new_status);
+                        
+                        ocpp_data.ocppConnectorId = chargingSessionData.connectorId;
+
+                        if(chargingSessionData.connectorId == 1 && (new_status == AVAILABLE || new_status == PREPARING)){
+                            ESP_LOGI(CHARGE_TAG,"\033[0;Entered the case of Connector Id 1\033[0m");
+                            send_charging_session_notification_start_charging(conn_handle, notify_charging_session_handle, START_CHARGING, 1);
+                        }
+                        // else if(chargingSessionData.connectorId == 2 && (new_status == AVAILABLE || new_status == PREPARING)){
+                        //     ESP_LOGI(CHARGE_TAG,"Entered the case of Connector Id 2");
+                        //     send_charging_session_notification_start_charging(conn_handle, notify_charging_session_handle, START_CHARGING, 1);
+                        // }
+                        else 
+                            send_charging_session_notification_start_charging(conn_handle, notify_charging_session_handle, START_CHARGING, 0);
+                        
+                        break;
+                    }
+
+                    case CHARGING_PIN:
+                    {
+                        uint8_t pinLen = ctxt->om->om_data[1];
+                        ESP_LOGI(CHARGE_TAG, "\033[0;36Length of Pin Value = %d\033[0m", pinLen);
+                        memcpy(chargingSessionData.pinValue, &ctxt->om->om_data[2], pinLen);
+                        chargingSessionData.pinValue[pinLen] = '\0';                        // Null-terminate the string
+                        ESP_LOGI(CHARGE_TAG, "\033[0;36m Received Pin Value %s\033[0m", chargingSessionData.pinValue);
+                        //Compare the Pin Value & inform the App via Notification
+                        if(securitySetting.chargerMode == OFFLINE){
+                              if(strcmp(chargingSessionData.pinValue, securitySetting.offline_pin) == 0) 
+                            { 
+                                ESP_LOGI(CHARGE_TAG, "Pin matched successfully.");
+                                send_charging_session_notification_other(conn_handle, notify_charging_session_handle, CHARGING_PIN, 1);
+                            }
+                            else 
+                            {
+                                ESP_LOGW(CHARGE_TAG, "Pin mismatch: %s", chargingSessionData.pinValue);
+                                send_charging_session_notification_other(conn_handle, notify_charging_session_handle, CHARGING_PIN, 0);
+                            }
+                        }
+                        else if(securitySetting.chargerMode == ONLINE){
+                            //Send this to OCPP Controller
+                            bleInitiated = true;
+                            memcpy(ocpp_data.onlineIdTag,chargingSessionData.pinValue,sizeof(chargingSessionData.pinValue));
+                            ESP_LOGI(CHARGE_TAG, "\033[0;36m Online Pin Value in OCPP Variable %s\033[0m", ocpp_data.onlineIdTag);
+                            data.authorize = FORM_MSG;
+                        }
+                        break;
+                    }
+                    
+                    case STOP_CHARGING:
+                    {
+                        ESP_LOGI(CHARGE_TAG, "\033[0;33mReceived STOP_CHARGING command\033[0m");
+                        if(ctxt->om->om_data[1] == chargingSessionData.connectorId){
+                            send_charging_session_notification_other(conn_handle, notify_charging_session_handle, STOP_CHARGING, 1);
+                            //TO DO...Need to make auth = 0 and stop the charging
+                        }
+                        else
+                            send_charging_session_notification_other(conn_handle, notify_charging_session_handle, STOP_CHARGING, 0);
+                        break;
+                    }
+                    
+                    default:
+                        return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+                }
+                return 0;
+            }
+            break;
+        }
+
+        default:
+            break;
+    }
+    
+    return 0;
+} 

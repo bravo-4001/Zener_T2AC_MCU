@@ -24,12 +24,14 @@ uint16_t notify_first_time_handle;
 uint16_t notify_security_setting_handle;
 uint16_t notify_rfid_setting_handle;
 uint16_t notify_limit_Setting_handle;
+uint16_t notify_charging_session_handle;
 
 bool notify_connection_Config_signal = false;
 bool notify_first_time_signal = false;
 bool notify_security_setting_signal = false;
 bool notify_rfid_setting_signal = false;
 bool notify_limit_Setting_signal = false;
+bool notify_charging_status_signal = false;
 
 WiFiServiceLocalStruct WiFiServiceLocal ={
     .NAP_count = 0,
@@ -163,6 +165,20 @@ static struct ble_gatt_svc_def ble_service[] = {
             },
             {0} // ✅ Add this line to terminate the characteristics list
         }
+    },
+    {
+        /* Service 4: Charging Session Service */
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = UUID_DECLARE(CHARGING_SESSION_SERVICE),
+        .characteristics = (struct ble_gatt_chr_def[]) {
+            {
+                .uuid = UUID_DECLARE(CHARGING_CHR),
+                .access_cb = charging_session_svr,
+                .val_handle = &notify_charging_session_handle,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
+            },
+        {0} // ✅ Add this line to terminate the characteristics list
+        },
     },
     {0} // <-- Also terminate the service list!
 };

@@ -312,20 +312,23 @@ void fetch_rfid_from_nvs(void) {
     nvs_close(handle);
 }
 
-esp_err_t read_session_energy_from_nvs(float *energy_kWh)
+esp_err_t load_session_energy_from_nvs(float *energy_kWh)
 {
     nvs_handle_t nvs_handle;
     esp_err_t err;
+    int32_t energy_scaled = 0;
 
-    // Open NVS in read-only mode
-    err = nvs_open("sessionkWh", NVS_READONLY, &nvs_handle);
-    if (err != ESP_OK) {
-        return err;
+    err = nvs_open("sessionWh", NVS_READONLY, &nvs_handle);
+    if (err != ESP_OK) return err;
+
+    err = nvs_get_i32(nvs_handle, "session_energy", &energy_scaled);
+    nvs_close(nvs_handle);
+
+    if (err == ESP_OK) {
+        *energy_kWh = (float)energy_scaled;
     }
 
-    size_t required_size = sizeof(float);
-    err = nvs_get_blob(nvs_handle, "session_energy", energy_kWh, &required_size);
-
-    nvs_close(nvs_handle);
     return err;
 }
+
+//----- Function to Load OCPP Limits -------------
