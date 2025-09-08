@@ -27,3 +27,5 @@ extern void indicate_cmd_error(uint8_t cmd);
 extern void conn_poll_timer_cb(void *arg);
 extern void send_rfid_setting_notification(char* str_rfid, uint16_t conn_handle, uint16_t chr_val_handle, uint8_t command_id, uint8_t status,uint8_t noOfRfid);
 extern void send_charging_session_notification_other(uint16_t conn_handle, uint16_t chr_val_handle, uint8_t command_id, uint8_t status);
+extern void send_data_notification(uint16_t conn_handle, uint16_t attr_handle, uint8_t *data, uint16_t length);
+extern void send_charging_session_notification_stop_charging(uint16_t conn_handle, uint16_t chr_val_handle, uint8_t command_id, uint8_t status);

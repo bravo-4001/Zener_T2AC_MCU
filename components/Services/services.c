@@ -285,6 +285,25 @@ void send_charging_session_notification_start_charging(uint16_t conn_handle, uin
     }
 }
 
+void send_charging_session_notification_stop_charging(uint16_t conn_handle, uint16_t chr_val_handle, uint8_t command_id, uint8_t status) {
+    uint8_t notify_data[2];
+    notify_data[0] = command_id;
+    notify_data[1] = status;
+
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(notify_data, sizeof(notify_data));
+    if (!om) {
+        ESP_LOGE(BLE_TAG, "Failed to allocate mbuf for security setting notification");
+        return;
+    }
+
+    int rc = ble_gatts_notify_custom(conn_handle, chr_val_handle, om);
+    if (rc != 0) {
+        ESP_LOGE(BLE_TAG, "Notification failed for handle 0x%04X: rc=%d", chr_val_handle, rc);
+    } else {
+        ESP_LOGI(BLE_TAG, "Security setting notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
+    }
+}
+
 void send_charging_session_notification_other(uint16_t conn_handle, uint16_t chr_val_handle, uint8_t command_id, uint8_t status) {
     uint8_t notify_data[2];
     notify_data[0] = command_id;
@@ -301,6 +320,26 @@ void send_charging_session_notification_other(uint16_t conn_handle, uint16_t chr
         ESP_LOGE(BLE_TAG, "Notification failed for handle 0x%04X: rc=%d", chr_val_handle, rc);
     } else {
         ESP_LOGI(BLE_TAG, "Security setting notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
+    }
+}
+
+void send_data_notification(uint16_t conn_handle, uint16_t attr_handle, uint8_t *data, uint16_t length)
+{
+    struct os_mbuf *om;
+
+    // Allocate memory buffer for notification
+    om = ble_hs_mbuf_from_flat(data, length);
+    if (!om) {
+        ESP_LOGE("SESSION_LOGS", "Failed to allocate memory for notification");
+        return;
+    }
+
+    // Send notification to connected client
+    int rc = ble_gattc_notify_custom(conn_handle, attr_handle, om);
+    if (rc != 0) {
+        ESP_LOGE("SESSION_LOGS", "Failed to send notification (rc=%d)", rc);
+    } else {
+        ESP_LOGI("SESSION_LOGS", "Notification sent successfully (length=%d)", length);
     }
 }
 
@@ -1265,17 +1304,12 @@ int charging_session_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble_
                         chargingSessionData.pinValue[pinLen] = '\0';                        // Null-terminate the string
                         ESP_LOGI(CHARGE_TAG, "\033[0;36m Received Pin Value %s\033[0m", chargingSessionData.pinValue);
                         //Compare the Pin Value & inform the App via Notification
-                        if(securitySetting.chargerMode == OFFLINE){
-                              if(strcmp(chargingSessionData.pinValue, securitySetting.offline_pin) == 0) 
-                            { 
-                                ESP_LOGI(CHARGE_TAG, "Pin matched successfully.");
-                                send_charging_session_notification_other(conn_handle, notify_charging_session_handle, CHARGING_PIN, 1);
-                            }
-                            else 
-                            {
-                                ESP_LOGW(CHARGE_TAG, "Pin mismatch: %s", chargingSessionData.pinValue);
-                                send_charging_session_notification_other(conn_handle, notify_charging_session_handle, CHARGING_PIN, 0);
-                            }
+                        if(securitySetting.chargerMode == OFFLINE)
+                        {
+                            offlinePinReceived = true;
+                            strncpy(offlinePinFromUser, chargingSessionData.pinValue, sizeof(offlinePinFromUser) - 1);
+                            offlinePinFromUser[sizeof(offlinePinFromUser) - 1] = '\0';  //Offline Pin
+                            ESP_LOGI(CHARGE_TAG, "\033[0;36m Offline Pin Value in Offline Variable %s\033[0m", offlinePinFromUser);
                         }
                         else if(securitySetting.chargerMode == ONLINE){
                             //Send this to OCPP Controller
@@ -1290,12 +1324,12 @@ int charging_session_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble_
                     case STOP_CHARGING:
                     {
                         ESP_LOGI(CHARGE_TAG, "\033[0;33mReceived STOP_CHARGING command\033[0m");
-                        if(ctxt->om->om_data[1] == chargingSessionData.connectorId){
-                            send_charging_session_notification_other(conn_handle, notify_charging_session_handle, STOP_CHARGING, 1);
-                            //TO DO...Need to make auth = 0 and stop the charging
-                        }
-                        else
-                            send_charging_session_notification_other(conn_handle, notify_charging_session_handle, STOP_CHARGING, 0);
+                        chargingSessionData.stopConnectorId = ctxt->om->om_data[1];
+                        ESP_LOGI(CHARGE_TAG,"\033[0;33m Stop Charging at Connector %d\033[0m",chargingSessionData.stopConnectorId);
+                        if(chargingSessionData.stopConnectorId == chargingSessionData.connectorId)
+                            ReceivedStopFromBLE = true;
+                        else 
+                            send_charging_session_notification_stop_charging(conn_handle, notify_charging_session_handle, STOP_CHARGING, 0);
                         break;
                     }
                     

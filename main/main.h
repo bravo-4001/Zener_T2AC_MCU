@@ -99,6 +99,7 @@ extern bool temporarywifiInitialisedCalled;
 extern uint8_t indicateToBLEScanDone;
 extern char connected_ssid[32];
 extern char connected_password[32];
+extern bool chargingStatusNotifyEnabled;
 
 extern char rfid_tapped_core0[15];
 extern char rfid_tapped_IPC[15];
@@ -131,11 +132,13 @@ extern bool availabilitySetByServer;
 extern bool localListPresent ;
 extern bool InternetConnectionStatus ;
 extern bool webSocketConnectionStatus ;
+extern bool ReceivedStopFromBLE;
 
 extern bool auth;
 extern bool available;
 extern bool fault;
 extern char offlinePinFromUser[10];
+extern bool offlinePinReceived;
 
 //Boolean Variables for OCPP Controller 
 extern bool authorizeConfirmationAcceptedFromOCPPServer ;
@@ -330,7 +333,7 @@ enum{
 
 typedef uint8_t StopReasonAC;
 enum {
-    reasonStopButton = 1,                 // User pressed physical stop button
+    reasonStopButtonBLE = 1,                 // User pressed physical stop button
     reasonEarthFault = 2,                 // Earth leakage or ground fault detected
     reasonSmokeDetected = 3,              // Smoke/fire sensor triggered
     reasonDoorOpen = 4,                   // Cabinet door opened (if applicable)
@@ -432,7 +435,7 @@ typedef struct
   char date[10];     
   statusEnum dynamicPowerSharing;
   monthEnum configMonth;
-  uint8_t configYear;
+  int configYear;
   uint8_t ftcSettingFlagDone; // Flag to indicate if first-time configuration is done
 }firstTimeData_t;
 extern firstTimeData_t firstTimeConfigData;
@@ -488,6 +491,7 @@ extern limitConfig_t limitConfigData;
 typedef struct{
     uint8_t connectorId;
     char pinValue[10]; 
+    uint8_t stopConnectorId;
 }chargingSession_t;
 extern chargingSession_t chargingSessionData;
 

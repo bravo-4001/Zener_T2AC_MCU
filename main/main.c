@@ -30,12 +30,15 @@ bool wifi_initialised = false;
 bool wifi_connected = false;    
 bool internet_connected = false;
 uint8_t isr_counter =0;
+bool chargingStatusNotifyEnabled = false;
 
 //Global Variables to Store the SSID and Password
 char connected_ssid[32] = "ssid";     // Max SSID length is 32 + 1 for null
 char connected_password[32] = "password"; // Max password length is 64 + 1 for null
 bool temporarywifiInitialisedCalled = true;
 uint8_t indicateToBLEScanDone = 0;
+uint8_t indicateStopToBLE = 0;
+uint8_t notifyBLEstartOffline = 0;
 
 //Flags to access the Authentication 
 uint8_t rfid_swipe_count_core0;
@@ -110,6 +113,9 @@ changeAvalabilityEnum changeAvailabiltyFromServer2 = OPERATIVE;
 bool localGracefulTerminationByUser = false;
 bool localGracefulTerminationByEV  = false;
 bool remoteStopFromOCPPServer = false;
+
+//Boolean Variable for BLE Stop 
+bool ReceivedStopFromBLE = false;
 
 //Variable to read energy  
 float energy_read;
@@ -232,7 +238,7 @@ static uint8_t calculate_min_gun_current_offline(void);
 static uint8_t calculate_min_gun_current_online(void);
 bool charger_mode_determination(chargerModeEnum value);
 void compute_LED_status(connector_status_t conStatus, const LLC_Data_t *s);
-
+void charging_session_info_ble();
 //------------------------------- Declare Functions - END --------------------------------------- 
 
 // --------------- Static Inline Functions to Check certain conditions-START -----------------
@@ -412,6 +418,7 @@ static void main_task(void *arg)
     uint8_t countSec = 0;
     int countPrep = 0;
     int counterOcpp = 0;
+    int counterNotify = 0;
 
     while (1) 
     {
@@ -579,12 +586,14 @@ static void main_task(void *arg)
                                               prev_status);
 
         ESP_LOGI("Main","New Status is %d",new_status);
-        ESP_LOGI("Main","RFID swipe Count at Core 0 is %d",rfid_swipe_count_core0);
+        //ESP_LOGI("Main","RFID swipe Count at Core 0 is %d",rfid_swipe_count_core0);
 
+        ESP_LOGW("Main","Data_StatusNotification %d",data.statusNotification_1); 
         if ((new_status != prev_status) && (data.statusNotification_1 == 0)){
             //Trigger Status Notification for OCPP Controller
-           // ESP_LOGI("Main","StatusChange Detected - Triggering Status Notification"); 
-            data.statusNotification_1 = FORM_MSG;
+            ESP_LOGE("Main","Entered into Form Message in main"); 
+            if(securitySetting.chargerMode == ONLINE)
+                data.statusNotification_1 = FORM_MSG;
             prev_status = new_status;
         }
 
@@ -601,12 +610,14 @@ static void main_task(void *arg)
 
         //------------------- Monitoring if connector is in FINISHING state ------------------- 
         if(new_status == FINISHING){
-            if(enteredFinishingFirstTime == false)
+            if((enteredFinishingFirstTime == false) && (fiveSecPassInFinishState == false))
                 enteredFinishingFirstTime = true;
             if(countSec < 50)
                 countSec++;
             else if(countSec == 50){
                 fiveSecPassInFinishState = true;
+                ESP_LOGI("Main","5 seconds passed in finishing & enteredFinishingFirstTime set to false");
+                enteredFinishingFirstTime = false;
                 localGracefulTerminationByUser = false;
                 countSec = 0;
             }
@@ -621,6 +632,7 @@ static void main_task(void *arg)
                 rfidTag1ReceivedCore0 = true;
         }
         else {
+            ESP_LOGI("Main","enteredFinishingFirstTime set to false in else");
             enteredFinishingFirstTime = false;
             fiveSecPassInFinishState = false;
         }
@@ -633,6 +645,7 @@ static void main_task(void *arg)
                 countPrep++;
             else if(countPrep==3000){
                 fiveSecPassInPreparingState = true;
+                ocpp_data.remoteStartStatusFromOCPPServerConn1 = false;
                 rfid_swipe_count_core0 = 0;
                 resetRFIDSwipeCountCore0 = true;
                 countPrep = 0;
@@ -658,10 +671,46 @@ static void main_task(void *arg)
         compute_LED_status(new_status,&Data_Sensed_LLC_Core0);
     
         //-------------- BLE Indication to Mobile App - START ---------------------
+        //1) Indicate the Wifi Scanning, No of Access Points to the BLE App
         if(indicateToBLEScanDone){
             ESP_LOGD("Wifi-Dhruv","Value of s_reads_remaining %d",numberOfAccessPoints);
             indicate_scan_count(numberOfAccessPoints);  // [0x01, count]
             indicateToBLEScanDone = 0;
+        }
+        //2) Periodically Notify the Mobile App every 5 seconds when charging is started via BLE
+        /**
+         * @brief 
+         * 1. This condition runs only when BLE is connected and notification for Charging sessiomn service 
+         *    is enabled. 
+         * 2. Task runs every 100ms so , 100*50 = 5000 ms / 5 sec
+         * 3. A Function is called every 5 sec to send the notification to the BLE Device 
+         * 4. Counter Resets to Zero 
+         */
+        counterNotify++;
+        if(counterNotify == 50){
+            if(global_conn_handle != BLE_HS_CONN_HANDLE_NONE && chargingStatusNotifyEnabled)
+            {
+                charging_session_info_ble();
+            }
+            counterNotify = 0;
+        }
+        
+        //3) Here we Notify the Mobile App when the Stop Charging has been received and charging has been stopped
+        if(indicateStopToBLE){
+            ESP_LOGD("Main","Stop Notification to BLE");
+            send_charging_session_notification_stop_charging(conn_handle, notify_charging_session_handle, STOP_CHARGING, 1);
+            ReceivedStopFromBLE = false;
+            indicateStopToBLE = 0;
+        }
+
+        //4) Nofication to the Mobile App when the Start Charging has been received from Offline Pin.
+        if(notifyBLEstartOffline == 1 && global_conn_handle != BLE_HS_CONN_HANDLE_NONE){
+            send_charging_session_notification_other(conn_handle, notify_charging_session_handle, CHARGING_PIN, 1);
+            notifyBLEstartOffline = 0;
+        }
+        else if(notifyBLEstartOffline == 2 && global_conn_handle != BLE_HS_CONN_HANDLE_NONE){
+            send_charging_session_notification_other(conn_handle, notify_charging_session_handle, CHARGING_PIN, 0);
+            notifyBLEstartOffline = 0;
         }
         //-------------- BLE Indication to Mobile App - END ---------------------
 
@@ -680,9 +729,6 @@ static void main_task(void *arg)
         }
         // ----------------- CALCULATION OF GUN PER PHASE CURRENT - END ---------------------
 
-        //----------------- Forming data to be sent over CAN Bus: START
-
-        //---------------------- Forming data to be sent over CAN Bus: END
         if(canStatusCore0 == false)
             ESP_LOGI("Main","CAN is Faulty");
     }
@@ -1142,6 +1188,7 @@ connector_status_t compute_connector_status(const LLC_Data_t *s,
     ESP_LOGW("Value","Available is %d", avail);
     ESP_LOGW("Value","prev is %d", prev);
     ESP_LOGW("Value","CP State is %d", s->cp_state);
+    ESP_LOGW("Value","enteredFinishingFirstTime is %d", enteredFinishingFirstTime);
 
     // ---------- 3. Available ----------
     if (can_become_available(auth,fault,avail,&Data_Sensed_LLC_Core0,prev,securitySetting.ftuMode,securitySetting.chargerMode))
@@ -1229,7 +1276,8 @@ bool determine_authentication_status()
             else  
             {
                 chargingSessionTerminated = (localGracefulTerminationByUser ||
-                                            localGracefulTerminationByEV ||
+                                            localGracefulTerminationByEV || 
+                                            ReceivedStopFromBLE ||
                                             ocpp_data.remoteStopStatusFromOCPPServerConn1) ? true : false;
 
                 if(chargingSessionTerminated == true && auth == true)
@@ -1239,11 +1287,12 @@ bool determine_authentication_status()
                     offlineAuthenticationSuccess = false;
                     userRFIDMatchSuccess = false;
                     chargingSessionTerminated = false;
+                    ReceivedStopFromBLE = false;
                     ESP_LOGI("Value","Entered in else inside OFFLINE");
                     return 0;
                 }
                 
-                ESP_LOGI("Auth","fiveSecPassInPreparingState %u",fiveSecPassInPreparingState);
+                //ESP_LOGI("Auth","fiveSecPassInPreparingState %u",fiveSecPassInPreparingState);
                 if (auth == false && rfid_swipe_count_core0 == 1 && fiveSecPassInPreparingState == false)
                 {
                     ESP_LOGI("Auth","Rfid_tag Inside UserRFIDCase memset %s",rfid_data.rfid_tag[0]);
@@ -1284,14 +1333,21 @@ bool determine_authentication_status()
                 }
                 
                 //Offline Pin
-                if(auth == false && offlinePinReceived == true){
-                    OTPAuthenticationSuccessful =  ((strcmp(securitySetting.offline_pin, offlinePinFromUser) == 0))? true : false;
+                if(auth == false && offlinePinReceived == true)
+                {
+                    OTPAuthenticationSuccessful = ((strcmp(securitySetting.offline_pin, offlinePinFromUser) == 0)) ? true : false;
+                    ESP_LOGI("Auth","\033[0;35mThe value of OTPAuthenticationSuccessful is %d\033[0m", OTPAuthenticationSuccessful);
+                    
+                    if(OTPAuthenticationSuccessful)
+                        notifyBLEstartOffline = 1;
+                    else 
+                        notifyBLEstartOffline = 2;
+
                     offlinePinReceived = false;
                 }
-                    
                     offlineAuthenticationSuccess = RFIDAuthenticationSuccessful || OTPAuthenticationSuccessful;
-                    ESP_LOGI("Auth","\033[0;35mThe value of userRFIDMatchSuccess is %d\033[0m", userRFIDMatchSuccess);
-                    ESP_LOGI("Auth","\033[0;35mThe value of RFIDAuthenticationSuccessful is %d\033[0m", RFIDAuthenticationSuccessful);
+                    //ESP_LOGI("Auth","\033[0;35mThe value of userRFIDMatchSuccess is %d\033[0m", userRFIDMatchSuccess);
+                    //ESP_LOGI("Auth","\033[0;35mThe value of RFIDAuthenticationSuccessful is %d\033[0m", RFIDAuthenticationSuccessful);
                     ESP_LOGI("Auth","\033[0;35mThe value of offlineAuthenticationSuccess is %d\033[0m", offlineAuthenticationSuccess);
                     //ESP_LOGI("Value","Entered in else inside offlineAuthentication");    
                     return offlineAuthenticationSuccess;
@@ -1301,7 +1357,20 @@ bool determine_authentication_status()
 
         case ONLINE:
         {
-            if(auth == true && rfid_swipe_count_core0 == 2) 
+            if(auth == true && ReceivedStopFromBLE == true)
+            {
+                ESP_LOGI("Auth","Entered in the first case of BLE Stop");
+                localGracefulTerminationByUser = true;
+
+                if(localGracefulTerminationByUser == true)
+                {
+                    ESP_LOGI("Auth", "Local Stop via BLE");
+                    indicateStopToBLE = 1;
+                    stopReason = reasonStopButtonBLE;
+                    return 0;
+                }
+            }
+            else if(auth == true && rfid_swipe_count_core0 == 2) 
             {
                 ESP_LOGI("Auth","Rfid_tag 2 inside Stop RFID %s",rfid_data.rfid_tag[1]);
                 ESP_LOGI("Auth","Online Tag already present %s",ocpp_data.onlineIdTag);
@@ -1613,41 +1682,47 @@ void compute_LED_status(connector_status_t conStatus, const LLC_Data_t *s)
             gpio_set_level(SUPPLY_LED, 0);
         }
     }
-    
-    //---------- 1. Fault LED ----------
-    if (conStatus == FAULTED) {
-        gpio_set_level(FAULT_GUNB_LED, 1);
-    } else {
-        gpio_set_level(FAULT_GUNB_LED, 0);
-    }
 
-    // ---------- 2. Charging LED ----------
-    
-    if (conStatus == CHARGING && current_above_2A) {
-        // Increment counter each 100 ms call
-        blink_counter++;
-        if (blink_counter >= 5) { 
-            charging_led_state = !charging_led_state;  // toggle
-            blink_counter = 0;  // reset
-        }
-        gpio_set_level(CS_GUNB_LED, charging_led_state);
-
-    }
-    else if (conStatus == FINISHING ||
-            (conStatus == CHARGING &&
-             (s->cp_state == CP_STATE_B || !current_above_2A)))
-    {
-        // Turn OFF charging LEDs
+    if(conStatus == PREPARING){
         gpio_set_level(CS_GUNB_LED, 1);
-        charging_led_state = false;
-        blink_counter = 0;
+        gpio_set_level(FAULT_GUNB_LED, 1);
     }
-    else {
-        gpio_set_level(CS_GUNB_LED, 0);
-        charging_led_state = false;
-        blink_counter = 0;
+    else
+    {
+        //---------- 1. Fault LED ----------
+        if (conStatus == FAULTED) {
+            gpio_set_level(FAULT_GUNB_LED, 1);
+        } else {
+            gpio_set_level(FAULT_GUNB_LED, 0);
+        }
+
+        // ---------- 2. Charging LED ----------
+        
+        if (conStatus == CHARGING && current_above_2A) {
+            // Increment counter each 100 ms call
+            blink_counter++;
+            if (blink_counter >= 5) { 
+                charging_led_state = !charging_led_state;  // toggle
+                blink_counter = 0;  // reset
+            }
+            gpio_set_level(CS_GUNB_LED, charging_led_state);
+
+        }
+        else if (conStatus == FINISHING ||
+                (conStatus == CHARGING &&
+                (s->cp_state == CP_STATE_B || !current_above_2A)))
+        {
+            // Turn OFF charging LEDs
+            gpio_set_level(CS_GUNB_LED, 1);
+            charging_led_state = false;
+            blink_counter = 0;
+        }
+        else {
+            gpio_set_level(CS_GUNB_LED, 0);
+            charging_led_state = false;
+            blink_counter = 0;
+        }
     }
-    
 
     // ---------- 3. Internet LED ----------
     if(ocpp_data.ocppInternetConnected == 1 && ocpp_data.ocppWebsocketConnected == 1) {
@@ -1691,6 +1766,83 @@ rfidActiveEnum getSystemActiveState(bool value1, bool value2,connector_status_t 
     }
 
     return active;
+}
+
+//Function to notify charging session to the BLE App 
+void charging_session_info_ble()
+{
+    uint8_t notifyData[185] = {0};
+    notifyData[0] = 0x03;                   //Command Byte 
+
+    int idx = 1;
+
+    notifyData[idx++] = 0x01;               //Length of Connector State 
+    notifyData[idx++] = new_status;         //Connector State 
+    notifyData[idx++] = 0x01;               //Length of Websocket Connection
+    notifyData[idx++] = (ocpp_data.ocppWebsocketConnected == true)? 0x01 : 0x00;    //Value of Websocket Connection
+
+    notifyData[idx++] = 0x01;               //Length of Connector Id
+    notifyData[idx++] = 1;                  //ConnectorId
+
+    if(new_status == CHARGING)
+    {
+        //1) Grid Voltage R     
+        char str[10];                                       // Enough for typical float representation
+        snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseA_voltage);            
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1];
+
+        //2) Grid Voltage B
+        snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseB_voltage);    
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1];
+
+        //3) Grid Voltage Y
+        snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseC_voltage);
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1];
+
+        //4) Grid Current R
+        snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseA_current);
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1];
+                
+        //5) Grid Current S
+        snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseB_current);
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1];
+        
+        //6) Grid Current T
+        snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseC_current);
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1];
+        
+        //7) Temperature
+        snprintf(str, sizeof(str), "%d", Data_Sensed_LLC_Core0.temperature);
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1];
+        
+        //8)Energy Data
+        snprintf(str, sizeof(str), "%.2f",sessionWh);
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1];
+        
+        //9) Instantaneous Power
+        snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.instantaneous_power);
+        notifyData[idx++] = strlen(str);                       // Length of the string
+        memcpy(&notifyData[idx], str, strlen(str));
+        idx += notifyData[idx - 1]; 
+        
+    }
+    send_data_notification(conn_handle, notify_charging_session_handle, notifyData, idx);
 }
 
 void initialize_logging() {

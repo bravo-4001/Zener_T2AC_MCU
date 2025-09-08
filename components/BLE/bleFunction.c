@@ -5,7 +5,6 @@ const char *BLE_TAG = "BLE_SERVICE";
 
 static uint8_t g_own_addr_type;
 bool ble_is_connected = false;
-bool chargingStatusNotifyEnabled = false;
 
 //Variables for WiFi Service 
 uint8_t password_index = 0;
@@ -255,10 +254,26 @@ static int ble_gap_event(struct ble_gap_event *event, void *arg) {
                         ESP_LOGI(BLE_TAG, "notify test time = %d", *(int *)arg);
                     }
                 }
+                else if(event->subscribe.attr_handle == notify_charging_session_handle) {
+                    notify_charging_status_signal = event->subscribe.cur_notify;
+                    if (notify_charging_status_signal) 
+                    {
+                        chargingStatusNotifyEnabled = true;
+                        ESP_LOGI(BLE_TAG, "\033[0;36mchargingStatusNotifyEnabled Flag is %d\033[0m",chargingStatusNotifyEnabled);
+                        ESP_LOGI(BLE_TAG, "\033[0;36mCharging status notifications enabled\033[0m");
+                    } else {
+                        ESP_LOGI(BLE_TAG, "\033[0;36mCharging status notifications disabled\033[0m");
+                        chargingStatusNotifyEnabled = false;
+                        ESP_LOGI(BLE_TAG, "\033[0;36mchargingStatusNotifyEnabled Flag is %d\033[0m",chargingStatusNotifyEnabled);
+                    }
+                    if (arg != NULL) {
+                        ESP_LOGI(BLE_TAG, "notify test time = %d", *(int *)arg);
+                    }
+                }
             break;
         
         case BLE_GAP_EVENT_NOTIFY_TX:
-            // //ESP_LOGI(BLE_TAG, "Notify TX for handle=%d, status=%d", 
+            //ESP_LOGI(BLE_TAG, "Notify TX for handle=%d, status=%d", 
             // event->notify_tx.attr_handle, event->notify_tx.status);
             if (event->notify_tx.status == 0 || event->notify_tx.status == 14) 
             {
