@@ -276,6 +276,8 @@ static void WiFi_Task(void *arg)
     ESP_LOGI(TAG, "started on core %d, priority %d", xPortGetCoreID(), uxTaskPriorityGet(NULL));
 
     for (;;) {
+        ESP_LOGI("Wifi","s_state is %d",s_state);
+        ESP_LOGI("Wifi","List Access Points %u",listAccessPoints);
         switch (s_state) {
 
             case WIFI_STATE_BOOT_UP: {
@@ -306,6 +308,7 @@ static void WiFi_Task(void *arg)
                     s_last_ping_tick = now;
 
                     bool ok = wifi_ping_google_com(WIFI_PING_TRIES, WIFI_PING_TIMEOUT_MS);
+                    ESP_LOGI(TAG, "Ok Value: %u", ok);
                     googlePingFine = ok;
 
                     if (ok) {
@@ -398,6 +401,7 @@ static void WiFi_Task(void *arg)
             case WIFI_STATE_SCANNING: {
                 // kick scan once on entry
                 if (!s_scan_started) {
+                    ESP_LOGI("WiFi","Starting Scan Once & s_scan_started and s_scan_done is %u , %u ",s_scan_started,s_scan_done);
                     start_scan_once();
                 }
 

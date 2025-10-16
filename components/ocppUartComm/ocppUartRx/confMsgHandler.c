@@ -46,6 +46,7 @@ void process_uart_confirmation_msg(const char *Data, const char *MessageName) {
             // Process Status Notification confirmation
             ESP_LOGI(MCU_COMM_TAG, "Processing Status Notification confirmation: %s", Data);
             data.statusNotification_1 = 0;
+            ESP_LOGW(MCU_COMM_TAG, "Set this Flag to %d", data.statusNotification_1);
             break;
 
         case CONF_METERVALUE:

@@ -1,7 +1,7 @@
 #include "wifi_globals.h"
 
-char SSID[WIFI_SSID_MAX_LEN + 1] = {"Zorba"};
-char Password[WIFI_PASS_MAX_LEN + 1] = {"1234qwer"};
+char SSID[WIFI_SSID_MAX_LEN + 1] = {""};
+char Password[WIFI_PASS_MAX_LEN + 1] = {""};
 bool listAccessPoints = false;
 bool changeAccessPoint = false;
 

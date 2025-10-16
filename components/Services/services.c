@@ -36,6 +36,9 @@ int  s_conn_poll_attempts = 0;
 static const char *BLE_TAG = "Service";
 static const char *RFID_TAG = "RFID";
 static const char *CHARGE_TAG = "Charging_Ses";
+static const char *LLC_TAG = "LLC_DATA";
+static const char *AC_CHARGE_TAG = "AC_DATA";
+
 
 //Added by Dhruv 
 uint8_t notification_state = NOT_SET;
@@ -62,6 +65,9 @@ void indicate_conn_result(uint8_t ok) {           // [0x04, 0x01] or [0x04, 0x00
             os_mbuf_free_chain(om);
         }
     }
+    //Restart the ESP if connection is changed 
+    if(ok)
+        espResetAfterInternetConnectionChanged = true;
 }
 
 void indicate_status_min(void) {
@@ -250,7 +256,7 @@ void send_rfid_nvs_notification(uint16_t conn_handle, uint16_t chr_val_handle, u
     if (rc != 0) {
         ESP_LOGE(BLE_TAG, "Notification failed for handle 0x%04X: rc=%d", chr_val_handle, rc);
     } else {
-        ESP_LOGI(BLE_TAG, "Security setting notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
+        ESP_LOGI(BLE_TAG, "RFID setting notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
     }
 }
 
@@ -300,7 +306,7 @@ void send_charging_session_notification_stop_charging(uint16_t conn_handle, uint
     if (rc != 0) {
         ESP_LOGE(BLE_TAG, "Notification failed for handle 0x%04X: rc=%d", chr_val_handle, rc);
     } else {
-        ESP_LOGI(BLE_TAG, "Security setting notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
+        ESP_LOGI(BLE_TAG, "Charging session notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
     }
 }
 
@@ -319,7 +325,7 @@ void send_charging_session_notification_other(uint16_t conn_handle, uint16_t chr
     if (rc != 0) {
         ESP_LOGE(BLE_TAG, "Notification failed for handle 0x%04X: rc=%d", chr_val_handle, rc);
     } else {
-        ESP_LOGI(BLE_TAG, "Security setting notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
+        ESP_LOGI(BLE_TAG, "Charging session notification sent: Cmd=0x%02X, Status=%d on handle 0x%04X", command_id, status, chr_val_handle);
     }
 }
 
@@ -339,7 +345,7 @@ void send_data_notification(uint16_t conn_handle, uint16_t attr_handle, uint8_t 
     if (rc != 0) {
         ESP_LOGE("SESSION_LOGS", "Failed to send notification (rc=%d)", rc);
     } else {
-        ESP_LOGI("SESSION_LOGS", "Notification sent successfully (length=%d)", length);
+        ESP_LOGI("SESSION_LOGS", "Session Notification sent successfully (length=%d)", length);
     }
 }
 
@@ -578,224 +584,224 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
 
         case FIRST_TIME_CHR:
         {
-            //Read can be implemented here 
-            if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR)
+        //Read can be implemented here 
+        if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR)
+        {
+            load_first_time_config_from_nvs();
+            uint8_t index = 0;
+            // Log reading
+            ESP_LOGI(FIRST_TIME_TAG, "Reading FIRST_TIME_CHR for conn_handle=%d", conn_handle);
+            
+            //Device Type
+            uint8_t deviceType_len = 1;
+            ESP_LOGI(FIRST_TIME_TAG, "Read Device Type : %d", firstTimeConfigData.deviceType);
+            payload[index++] = deviceType_len;
+            payload[index++] = firstTimeConfigData.deviceType;
+
+            //Time 
+            uint8_t time_len = strlen(firstTimeConfigData.time);
+            ESP_LOGI(FIRST_TIME_TAG, "Read Time: %s (len=%d)", firstTimeConfigData.time, time_len);
+            payload[index++] = time_len;
+            memcpy(&payload[index], firstTimeConfigData.time, time_len);
+            index += time_len;
+
+            //Data
+            uint8_t Date_len = 10;
+            ESP_LOGI(FIRST_TIME_TAG, "Date: %s (len=%d)", firstTimeConfigData.date, Date_len);
+            payload[index++] = Date_len;
+            memcpy(&payload[index], firstTimeConfigData.date, Date_len);
+            index += Date_len;
+
+            //Connector Type
+
+            payload[index++] = firstTimeConfigData.num_connector;   // Length (1 or 2)
+            for (int i = 0; i < firstTimeConfigData.num_connector; i++) {
+            payload[index++] = firstTimeConfigData.connector_types[i];
+            ESP_LOGI(FIRST_TIME_TAG, "Connector[%d]: %d", i, firstTimeConfigData.connector_types[i]);
+        }
+
+            //Phases
+            uint8_t phases_len = 1;
+            ESP_LOGI(FIRST_TIME_TAG, "No of Phases: %d", firstTimeConfigData.noOfPhases);
+            payload[index++] = phases_len;
+            payload[index++] = firstTimeConfigData.noOfPhases;
+
+            //PCM
+            uint8_t pcm_len = 1;
+            ESP_LOGI(FIRST_TIME_TAG, "No of PCM: %d", firstTimeConfigData.noOfPCM);
+            payload[index++] = pcm_len;
+            payload[index++] = firstTimeConfigData.noOfPCM;
+
+            //Dynamic Power Sharing 
+            uint8_t dps_len = 1;
+            ESP_LOGI(FIRST_TIME_TAG, "Dynamic Power Sharing: %d", firstTimeConfigData.dynamicPowerSharing);
+            payload[index++] = dps_len;
+            payload[index++] = firstTimeConfigData.dynamicPowerSharing;        
+
+            //Config Month
+            // uint8_t month_len = 1;
+            // ESP_LOGI(FIRST_TIME_TAG, "Config Month: %d", firstTimeConfigData.configMonth);
+            // payload[index++] = month_len;
+            // payload[index++] = firstTimeConfigData.configMonth;        
+
+            // //Config Year
+            // uint8_t year_len = 1;
+            // ESP_LOGI(FIRST_TIME_TAG, "Config Year: %d", firstTimeConfigData.configYear);
+            // payload[index++] = year_len;
+            // payload[index++] = firstTimeConfigData.configYear;        
+
+            //Total Rated Power Enum
+            uint8_t trp_len = strlen(firstTimeConfigData.totalRatedPowerValue);
+            ESP_LOGI(FIRST_TIME_TAG, "Total Rated Power: %s (len=%d)", firstTimeConfigData.totalRatedPowerValue, trp_len);
+            payload[index++] = trp_len;
+            memcpy(&payload[index], firstTimeConfigData.totalRatedPowerValue, trp_len);
+            index += trp_len;
+
+            //Serial Number
+            uint8_t serial_len = strlen(firstTimeConfigData.serialNumber);
+            ESP_LOGI(FIRST_TIME_TAG, "Serial Number: %s (len=%d)", firstTimeConfigData.serialNumber, serial_len);
+            payload[index++] = serial_len;
+            memcpy(&payload[index], firstTimeConfigData.serialNumber, serial_len);
+            index += serial_len;
+
+            //Send the payload
+            rc = os_mbuf_append(ctxt->om, payload, index);
+            return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+        }
+        //Write can be implemented here
+        if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR)
+        {
+            //Handle updates (SET commands based on your first byte inside ctxt->om->om_data)
+            if (ctxt->om->om_len < 1)
             {
-                load_first_time_config_from_nvs();
-                uint8_t index = 0;
-                // Log reading
-                ESP_LOGI(FIRST_TIME_TAG, "Reading FIRST_TIME_CHR for conn_handle=%d", conn_handle);
-                
-                //Device Type
-                uint8_t deviceType_len = 1;
-                ESP_LOGI(FIRST_TIME_TAG, "Read Device Type : %d", firstTimeConfigData.deviceType);
-                payload[index++] = deviceType_len;
-                payload[index++] = firstTimeConfigData.deviceType;
-
-                //Time 
-                uint8_t time_len = strlen(firstTimeConfigData.time);
-                ESP_LOGI(FIRST_TIME_TAG, "Read Time: %s (len=%d)", firstTimeConfigData.time, time_len);
-                payload[index++] = time_len;
-                memcpy(&payload[index], firstTimeConfigData.time, time_len);
-                index += time_len;
-
-                //Data
-                uint8_t Date_len = 10;
-                ESP_LOGI(FIRST_TIME_TAG, "Date: %s (len=%d)", firstTimeConfigData.date, Date_len);
-                payload[index++] = Date_len;
-                memcpy(&payload[index], firstTimeConfigData.date, Date_len);
-                index += Date_len;
-
-                //Connector Type
-
-                payload[index++] = firstTimeConfigData.num_connector;   // Length (1 or 2)
-                for (int i = 0; i < firstTimeConfigData.num_connector; i++) {
-                payload[index++] = firstTimeConfigData.connector_types[i];
-                ESP_LOGI(FIRST_TIME_TAG, "Connector[%d]: %d", i, firstTimeConfigData.connector_types[i]);
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
             }
 
-                //Phases
-                uint8_t phases_len = 1;
-                ESP_LOGI(FIRST_TIME_TAG, "No of Phases: %d", firstTimeConfigData.noOfPhases);
-                payload[index++] = phases_len;
-                payload[index++] = firstTimeConfigData.noOfPhases;
+            uint8_t status = 0x00;                  //Default to failure
+            uint8_t cmd = ctxt->om->om_data[0];
 
-                //PCM
-                uint8_t pcm_len = 1;
-                ESP_LOGI(FIRST_TIME_TAG, "No of PCM: %d", firstTimeConfigData.noOfPCM);
-                payload[index++] = pcm_len;
-                payload[index++] = firstTimeConfigData.noOfPCM;
-
-                //Dynamic Power Sharing 
-                uint8_t dps_len = 1;
-                ESP_LOGI(FIRST_TIME_TAG, "Dynamic Power Sharing: %d", firstTimeConfigData.dynamicPowerSharing);
-                payload[index++] = dps_len;
-                payload[index++] = firstTimeConfigData.dynamicPowerSharing;        
-
-                //Config Month
-                uint8_t month_len = 1;
-                ESP_LOGI(FIRST_TIME_TAG, "Config Month: %d", firstTimeConfigData.configMonth);
-                payload[index++] = month_len;
-                payload[index++] = firstTimeConfigData.configMonth;        
-
-                //Config Year
-                uint8_t year_len = 1;
-                ESP_LOGI(FIRST_TIME_TAG, "Config Year: %d", firstTimeConfigData.configYear);
-                payload[index++] = year_len;
-                payload[index++] = firstTimeConfigData.configYear;        
-
-                //Total Rated Power Enum
-                uint8_t trp_len = strlen(firstTimeConfigData.totalRatedPowerValue);
-                ESP_LOGI(FIRST_TIME_TAG, "Total Rated Power: %s (len=%d)", firstTimeConfigData.totalRatedPowerValue, trp_len);
-                payload[index++] = trp_len;
-                memcpy(&payload[index], firstTimeConfigData.totalRatedPowerValue, trp_len);
-                index += trp_len;
-
-                //Serial Number
-                uint8_t serial_len = strlen(firstTimeConfigData.serialNumber);
-                ESP_LOGI(FIRST_TIME_TAG, "Serial Number: %s (len=%d)", firstTimeConfigData.serialNumber, serial_len);
-                payload[index++] = serial_len;
-                memcpy(&payload[index], firstTimeConfigData.serialNumber, serial_len);
-                index += serial_len;
-
-                //Send the payload
-                rc = os_mbuf_append(ctxt->om, payload, index);
-                return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
-            }
-            //Write can be implemented here
-            if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR)
+            switch(cmd)
             {
-                //Handle updates (SET commands based on your first byte inside ctxt->om->om_data)
-                if (ctxt->om->om_len < 1)
+            case SET_FIRST_TIME_DATA:                             // SET First Time
+            {
+                int index1 = 1;
+                if (ctxt->om->om_len >= 2)
                 {
-                    return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
-                }
+                    // Receive Device Type
+                    uint8_t len1 = ctxt->om->om_data[index1++];
+                    if (len1 != 1){
+                        ESP_LOGE("First-Time","Receive Device Type CASE FAILED len1");
+                        goto code_failure;
+                    }
+                    firstTimeConfigData.deviceType = ctxt->om->om_data[index1++];
+                    ESP_LOGI("First-Time","firstTimeConfigData.deviceType %d",firstTimeConfigData.deviceType);
 
-                uint8_t status = 0x00;                  //Default to failure
-                uint8_t cmd = ctxt->om->om_data[0];
+                    //Read Time 
+                    uint8_t time_len = ctxt->om->om_data[index1++];
+                    ESP_LOGI("First-Time", "Parsed time_len = %d", time_len);
+                    memcpy(firstTimeConfigData.time, &ctxt->om->om_data[index1], time_len);
+                    firstTimeConfigData.time[time_len] = '\0';
+                    ESP_LOGI("First-Time", "Parsed time is %s", firstTimeConfigData.time);
+                    index1 += time_len;
+                    
+                    //Read Date 
+                    uint8_t date_len = ctxt->om->om_data[index1++];
+                    ESP_LOGI("First-Time", "Parsed date_len = %d", date_len);
+                    if (index1 + date_len > ctxt->om->om_len) {
+                        ESP_LOGE("First-Time", "Date length overflow! index1: %d, date_len: %d, total: %d",
+                                index1, date_len, ctxt->om->om_len);
+                        goto code_failure;
+                    }
+                    memcpy(firstTimeConfigData.date, &ctxt->om->om_data[index1], date_len);
+                    firstTimeConfigData.date[date_len] = '\0';
+                    ESP_LOGI("First-Time", "Parsed date = %s", firstTimeConfigData.date);
+                    index1 += date_len;
+                    //ESP_LOG_BUFFER_HEX_LEVEL("ByteDump", &ctxt->om->om_data[index1], 30, ESP_LOG_INFO);
 
-                switch(cmd)
-                {
-                    case SET_FIRST_TIME_DATA:                             // SET First Time
-                    {
-                        int index1 = 1;
-                        if (ctxt->om->om_len >= 2)
-                        {
-                            // Receive Device Type
-                            uint8_t len1 = ctxt->om->om_data[index1++];
-                            if (len1 != 1){
-                                ESP_LOGE("First-Time","Receive Device Type CASE FAILED len1");
-                                goto code_failure;
-                            }
-                            firstTimeConfigData.deviceType = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time","firstTimeConfigData.deviceType %d",firstTimeConfigData.deviceType);
+                    // Connector Types (can be 1 or 2)
+                    uint8_t conn_len = ctxt->om->om_data[index1++];
+                    if (conn_len < 1 || conn_len > 2) {
+                        ESP_LOGE("First-Time","Invalid number of connectors: %d", conn_len);
+                        goto code_failure;
+                    }
+                    firstTimeConfigData.num_connector = conn_len;
 
-                            //Read Time 
-                            uint8_t time_len = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time", "Parsed time_len = %d", time_len);
-                            memcpy(firstTimeConfigData.time, &ctxt->om->om_data[index1], time_len);
-                            firstTimeConfigData.time[time_len] = '\0';
-                            ESP_LOGI("First-Time", "Parsed time is %s", firstTimeConfigData.time);
-                            index1 += time_len;
-                            
-                            //Read Date 
-                            uint8_t date_len = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time", "Parsed date_len = %d", date_len);
-                            if (index1 + date_len > ctxt->om->om_len) {
-                                ESP_LOGE("First-Time", "Date length overflow! index1: %d, date_len: %d, total: %d",
-                                        index1, date_len, ctxt->om->om_len);
-                                goto code_failure;
-                            }
-                            memcpy(firstTimeConfigData.date, &ctxt->om->om_data[index1], date_len);
-                            firstTimeConfigData.date[date_len] = '\0';
-                            ESP_LOGI("First-Time", "Parsed date = %s", firstTimeConfigData.date);
-                            index1 += date_len;
-                            //ESP_LOG_BUFFER_HEX_LEVEL("ByteDump", &ctxt->om->om_data[index1], 30, ESP_LOG_INFO);
-
-                            // Connector Types (can be 1 or 2)
-                            uint8_t conn_len = ctxt->om->om_data[index1++];
-                            if (conn_len < 1 || conn_len > 2) {
-                                ESP_LOGE("First-Time","Invalid number of connectors: %d", conn_len);
-                                goto code_failure;
-                            }
-                            firstTimeConfigData.num_connector = conn_len;
-
-                            for (int i = 0; i < conn_len; i++) {
-                                if (index1 >= ctxt->om->om_len) {
-                                    ESP_LOGE("First-Time","Connector type overflow");
-                                    goto code_failure;
-                                }
-                                firstTimeConfigData.connector_types[i] = ctxt->om->om_data[index1++];
-                                ESP_LOGI("First-Time","Connector[%d] = %u", i, firstTimeConfigData.connector_types[i]);
-}
-                            
-                            //Phases Types
-                            uint8_t len5 = ctxt->om->om_data[index1++];
-                            if (len5 != 1){ 
-                                ESP_LOGE("First-Time","Phases Types CASE FAILED ");
-                                goto code_failure;
-                            }
-                            firstTimeConfigData.noOfPhases = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time","firstTimeConfigData.noOfPhases %d",firstTimeConfigData.noOfPhases);
-
-                            //No of Power Converter Modules Types
-                            uint8_t len6 = ctxt->om->om_data[index1++];
-                            if (len6 != 1){ 
-                                ESP_LOGE("First-Time","No of Power Converter Modules CASE FAILED ");
-                                goto code_failure;
-                            }
-                            firstTimeConfigData.noOfPCM = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time","firstTimeConfigData.noOfPCM %d",firstTimeConfigData.noOfPCM);
-
-                            //Dynamic Power Sharing Types
-                            uint8_t len7 = ctxt->om->om_data[index1++];
-                            if (len7 != 1){  
-                                goto code_failure;
-                            }
-                            firstTimeConfigData.dynamicPowerSharing = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time","firstTimeConfigData.dynamicPowerSharing %d",firstTimeConfigData.dynamicPowerSharing);
-
-                            //No of configMonth Types
-                            uint8_t len8 = ctxt->om->om_data[index1++];
-                            if (len8 != 1){  
-                                goto code_failure;
-                            }
-                            firstTimeConfigData.configMonth = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time","firstTimeConfigData.configMonth %d",firstTimeConfigData.configMonth);
-
-                            uint8_t len9 = ctxt->om->om_data[index1++];
-                            if (len9 != 1){  
-                                goto code_failure;
-                            }
-                            firstTimeConfigData.configYear = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time","firstTimeConfigData.configYear %d",firstTimeConfigData.configYear);
-
-                            // Read Total Rated Power (enum)
-                            uint8_t trp_len = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time", "Parsed trp_len = %d", trp_len);
-                            memcpy(firstTimeConfigData.totalRatedPowerValue, &ctxt->om->om_data[index1], trp_len);
-                            firstTimeConfigData.totalRatedPowerValue[trp_len] = '\0';
-                            ESP_LOGW("First-Time", "Parsed Total Rated Power Value = %s", firstTimeConfigData.totalRatedPowerValue);
-                            index1 += trp_len;
-                            
-                            //Read Serial Number 
-                            uint8_t serial_len = ctxt->om->om_data[index1++];
-                            ESP_LOGI("First-Time", "Parsed serial_len = %d", serial_len);
-                            memcpy(firstTimeConfigData.serialNumber, &ctxt->om->om_data[index1], serial_len);
-                            firstTimeConfigData.serialNumber[serial_len] = '\0';
-                            ESP_LOGI("First-Time", "Parsed Serial Number = %s", firstTimeConfigData.serialNumber);
-                            index1 += serial_len;
-                            firstTimeConfigData.ftcSettingFlagDone = 1;
-                            
-                            save_firstTimeConfig_to_nvs();
-
-                            send_firstTime_config_status_notification(conn_handle, notify_first_time_handle, SET_FIRST_TIME_DATA, 1);
-                            break;
-
-                        code_failure:
-                            send_firstTime_config_status_notification(conn_handle, notify_first_time_handle, SET_FIRST_TIME_DATA, 0);
-                            break;
+                    for (int i = 0; i < conn_len; i++) {
+                        if (index1 >= ctxt->om->om_len) {
+                            ESP_LOGE("First-Time","Connector type overflow");
+                            goto code_failure;
                         }
+                        firstTimeConfigData.connector_types[i] = ctxt->om->om_data[index1++];
+                        ESP_LOGI("First-Time","Connector[%d] = %u", i, firstTimeConfigData.connector_types[i]);
+                    }
+                    
+                    //Phases Types
+                    uint8_t len5 = ctxt->om->om_data[index1++];
+                    if (len5 != 1){ 
+                        ESP_LOGE("First-Time","Phases Types CASE FAILED ");
+                        goto code_failure;
+                    }
+                    firstTimeConfigData.noOfPhases = ctxt->om->om_data[index1++];
+                    ESP_LOGI("First-Time","firstTimeConfigData.noOfPhases %d",firstTimeConfigData.noOfPhases);
+
+                    //No of Power Converter Modules Types
+                    uint8_t len6 = ctxt->om->om_data[index1++];
+                    if (len6 != 1){ 
+                        ESP_LOGE("First-Time","No of Power Converter Modules CASE FAILED ");
+                        goto code_failure;
+                    }
+                    firstTimeConfigData.noOfPCM = ctxt->om->om_data[index1++];
+                    ESP_LOGI("First-Time","firstTimeConfigData.noOfPCM %d",firstTimeConfigData.noOfPCM);
+
+                    //Dynamic Power Sharing Types
+                    uint8_t len7 = ctxt->om->om_data[index1++];
+                    if (len7 != 1){  
+                        goto code_failure;
+                    }
+                    firstTimeConfigData.dynamicPowerSharing = ctxt->om->om_data[index1++];
+                    ESP_LOGI("First-Time","firstTimeConfigData.dynamicPowerSharing %d",firstTimeConfigData.dynamicPowerSharing);
+
+                    //No of configMonth Types
+                    // uint8_t len8 = ctxt->om->om_data[index1++];
+                    // if (len8 != 1){  
+                    //     goto code_failure;
+                    // }
+                    // firstTimeConfigData.configMonth = ctxt->om->om_data[index1++];
+                    // ESP_LOGI("First-Time","firstTimeConfigData.configMonth %d",firstTimeConfigData.configMonth);
+
+                    // uint8_t len9 = ctxt->om->om_data[index1++];
+                    // if (len9 != 1){  
+                    //     goto code_failure;
+                    // }
+                    // firstTimeConfigData.configYear = ctxt->om->om_data[index1++];
+                    // ESP_LOGI("First-Time","firstTimeConfigData.configYear %d",firstTimeConfigData.configYear);
+
+                    // Read Total Rated Power (enum)
+                    uint8_t trp_len = ctxt->om->om_data[index1++];
+                    ESP_LOGI("First-Time", "Parsed trp_len = %d", trp_len);
+                    memcpy(firstTimeConfigData.totalRatedPowerValue, &ctxt->om->om_data[index1], trp_len);
+                    firstTimeConfigData.totalRatedPowerValue[trp_len] = '\0';
+                    ESP_LOGW("First-Time", "Parsed Total Rated Power Value = %s", firstTimeConfigData.totalRatedPowerValue);
+                    index1 += trp_len;
+                    
+                    //Read Serial Number 
+                    uint8_t serial_len = ctxt->om->om_data[index1++];
+                    ESP_LOGI("First-Time", "Parsed serial_len = %d", serial_len);
+                    memcpy(firstTimeConfigData.serialNumber, &ctxt->om->om_data[index1], serial_len);
+                    firstTimeConfigData.serialNumber[serial_len] = '\0';
+                    ESP_LOGI("First-Time", "Parsed Serial Number = %s", firstTimeConfigData.serialNumber);
+                    index1 += serial_len;
+                    firstTimeConfigData.ftcSettingFlagDone = 1;
+                    
+                    save_firstTimeConfig_to_nvs();
+
+                    send_firstTime_config_status_notification(conn_handle, notify_first_time_handle, SET_FIRST_TIME_DATA, 1);
+                    break;
+
+                code_failure:
+                    send_firstTime_config_status_notification(conn_handle, notify_first_time_handle, SET_FIRST_TIME_DATA, 0);
+                    break;
+                }
                         else {
                             send_firstTime_config_status_notification(conn_handle, notify_first_time_handle, SET_FIRST_TIME_DATA, 0);
                         }
@@ -904,7 +910,7 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                             ESP_LOGI(SECURITY_TAG, "\033[95msecuritySetting.chargerMode %d\033[0m", securitySetting.chargerMode);
                             
                             save_security_setting_to_nvs();
-                            //Initialize the wifi service
+                            resetReceived = true;
                             
                             send_security_setting_notification(conn_handle, notify_security_setting_handle, SET_SECURITY_SETTING, 1);
                             break;
@@ -1050,10 +1056,16 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
         {
             if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR)
             {
-                load_config_from_nvs();
+                //load_config_from_nvs();
                 uint8_t index = 0;
                 // Log reading
                 ESP_LOGI("Limit_Settings", "Reading LIMIT_SETTING_CHR for conn_handle=%d", conn_handle);
+
+                //Number of Connectors 
+                uint8_t num_connector_len = 1;
+                ESP_LOGI("Limit_Settings", "Number of Connectors: %d", firstTimeConfigData.num_connector);
+                payload[index++] = num_connector_len;
+                payload[index++] = firstTimeConfigData.num_connector;
                 
                 //Limit - Gun A Current
                 uint8_t gunACurrent_len = strlen(limitConfigData.gunACurrent);
@@ -1062,12 +1074,26 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                 memcpy(&payload[index], limitConfigData.gunACurrent, gunACurrent_len);
                 index += gunACurrent_len;
 
+                //Limit - Gun A Power
+                uint8_t gunAPower_len = strlen(limitConfigData.gunAPower);
+                ESP_LOGI("Limit_Settings", "Gun A Power: %s (len=%d)", limitConfigData.gunAPower, gunAPower_len);
+                payload[index++] = gunAPower_len;
+                memcpy(&payload[index], limitConfigData.gunAPower, gunAPower_len);
+                index += gunAPower_len;
+
                 //Limit - Gun B Current
                 uint8_t gunBCurrent_len = strlen(limitConfigData.gunBCurrent);
                 ESP_LOGI("Limit_Settings", "Gun B Current: %s (len=%d)", limitConfigData.gunBCurrent, gunBCurrent_len);
                 payload[index++] = gunBCurrent_len;
                 memcpy(&payload[index], limitConfigData.gunBCurrent, gunBCurrent_len);
                 index += gunBCurrent_len;
+
+                //Limit - Gun B Power
+                uint8_t gunBPower_len = strlen(limitConfigData.gunBPower);
+                ESP_LOGI("Limit_Settings", "Gun B Power: %s (len=%d)", limitConfigData.gunBPower, gunBPower_len);
+                payload[index++] = gunBPower_len;
+                memcpy(&payload[index], limitConfigData.gunBPower, gunBPower_len);
+                index += gunBPower_len;
 
                 // 🔥 Send the payload
                 rc = os_mbuf_append(ctxt->om, payload, index);
@@ -1087,14 +1113,14 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                         {  
                         uint8_t* data = ctxt->om->om_data;
                         int index = 1;
+
                         uint8_t Gun_A_current_length = data[index++];
                         memcpy(limitConfigData.gunACurrent, &data[index], Gun_A_current_length);
                         limitConfigData.gunACurrent[Gun_A_current_length] = '\0';  // Null-terminate the string
                         index += Gun_A_current_length;
 
-                        uint8_t Gun_B_current_length = data[index++];
-            
                         // Gun B Current
+                        uint8_t Gun_B_current_length = data[index++];
                         memcpy(limitConfigData.gunBCurrent, &data[index], Gun_B_current_length);
                         limitConfigData.gunBCurrent[Gun_B_current_length] = '\0';  // Null-terminate the string
 
@@ -1103,15 +1129,259 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                     }else {
                         send_config_status_notification(conn_handle, notify_limit_Setting_handle, SET_LIMITS, 0);
                     }
-                    break;      
-                    default:
-                        return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+                    break;  
+
+                case SET_POWER_LIMIT:
+                    if (ctxt->om->om_len >= 1)
+                    {  
+                        uint8_t* data = ctxt->om->om_data;
+                        int index = 1;
+
+                        uint8_t Gun_A_power_length = data[index++];
+                        memcpy(limitConfigData.gunAPower, &data[index], Gun_A_power_length);
+                        limitConfigData.gunAPower[Gun_A_power_length] = '\0';  // Null-terminate the string
+                        index += Gun_A_power_length;
+
+                        // Gun B Current
+                        uint8_t Gun_B_power_length = data[index++];
+                        memcpy(limitConfigData.gunBPower, &data[index], Gun_B_power_length);
+                        limitConfigData.gunBPower[Gun_B_power_length] = '\0';  // Null-terminate the string
+
+                        save_limit_setting_to_nvs();
+                        send_config_status_notification(conn_handle, notify_limit_Setting_handle, SET_POWER_LIMIT, 1);
+                    }else {
+                        send_config_status_notification(conn_handle, notify_limit_Setting_handle, SET_POWER_LIMIT, 0);
+                    }
+                    break;
+
+                default:
+                    return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
                 }
                 return 0;
             }
                 break;
         }
 
+        case LLC_DATA_CHR : 
+        {
+            if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR)
+            {
+                uint8_t index = 0;
+                // Log reading
+                ESP_LOGI(LLC_TAG, "Reading LLC_DATA_CHR for conn_handle=%d", conn_handle);
+                
+                char str[10];                       //Enough for typical float representation
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseA_voltage);            
+                payload[index++] = strlen(str);    // Length of the string
+                ESP_LOGI(LLC_TAG, "PhaseA Voltage: %s", str);
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseB_voltage);    
+                payload[index++] = strlen(str);        // Length of the string
+                ESP_LOGI(LLC_TAG, "PhaseB Voltage: %s", str);
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseC_voltage);    
+                payload[index++] = strlen(str);        // Length of the string
+                ESP_LOGI(LLC_TAG, "PhaseC Voltage: %s", str);
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseA_current);    
+                payload[index++] = strlen(str);        // Length of the string
+                ESP_LOGI(LLC_TAG, "PhaseA Current: %s", str);
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseB_current);    
+                payload[index++] = strlen(str);        // Length of the string
+                 ESP_LOGI(LLC_TAG, "PhaseB Current: %s", str);
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseC_current);    
+                payload[index++] = strlen(str);        // Length of the string
+                 ESP_LOGI(LLC_TAG, "PhaseC Current: %s", str);
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                snprintf(str, sizeof(str), "%d", Data_Sensed_LLC_Core0.temperature);    
+                payload[index++] = strlen(str);        // Length of the string
+                ESP_LOGI(LLC_TAG, "Temperature: %s", str);
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                snprintf(str, sizeof(str), "%.2f",sessionWh);
+                payload[index++] = strlen(str);        
+                ESP_LOGI(LLC_TAG, "Session Wh: %s", str);              
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+        
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.instantaneous_power);
+                payload[index++] = strlen(str);        
+                ESP_LOGI(LLC_TAG, "Instantaneous Power: %s", str);         
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1]; 
+
+                uint8_t cp_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "CP State: %d",Data_Sensed_LLC_Core0.cp_state);
+                payload[index++] = cp_len;
+                payload[index++] = Data_Sensed_LLC_Core0.cp_state;
+
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.rcmu);
+                payload[index++] = strlen(str);            
+                ESP_LOGI(LLC_TAG, "RCMU: %s", str);     
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.ne_voltage);
+                payload[index++] = strlen(str);           
+                ESP_LOGI(LLC_TAG, "NE Voltage: %s", str);      
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                uint8_t gun_per_phase_current_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "Gun per phase Current: %d",connectorConfiguration.gun_per_phase_current);
+                payload[index++] = gun_per_phase_current_len;
+                payload[index++] = connectorConfiguration.gun_per_phase_current;
+
+                snprintf(str, sizeof(str), "%.2f", grid_max_current);
+                payload[index++] = strlen(str);           
+                ESP_LOGI(LLC_TAG, "grid_max_current: %s", str);      
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                // 🔥 Send the payload
+                rc = os_mbuf_append(ctxt->om, payload, index);
+                return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+            }
+            break;
+        }
+
+        case AC_CHARGE_CON_CHR : 
+        {
+            if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR)
+            {
+                uint8_t index = 0;
+                // Log reading
+                ESP_LOGI(AC_CHARGE_TAG, "Reading AC_CHARGE_CON_CHR for conn_handle=%d", conn_handle);
+                
+                //Sending the Authentication Status - Auth 
+                uint8_t auth_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "Auth Status: %d",auth);
+                payload[index++] = auth_len;
+                payload[index++] = auth;
+
+                //Sending the Fault Status - fault 
+                uint8_t fault_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "Fault Status: %d",fault);
+                payload[index++] = fault_len;
+                payload[index++] = fault;
+
+                //Sending the Fault Reason - Fault Reason 
+                uint8_t fault_reason_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "Fault Reason: %d",fault);
+                payload[index++] = fault_reason_len;
+                payload[index++] = faultReason;
+
+                //Sending the Avalible Status - Available 
+                uint8_t avail_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "availablility Status: %d",available);
+                payload[index++] = avail_len;
+                payload[index++] = available;
+
+                //Sending the New Status
+                uint8_t new_status_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "New Status: %d",new_status);
+                payload[index++] = new_status_len;
+                payload[index++] = new_status;
+
+                //Sending the Prev Status
+                uint8_t prev_status_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "Prev Status: %d",prev_status);
+                payload[index++] = prev_status_len;
+                payload[index++] = prev_status;
+
+                //Sending the Battery Voltage
+                char str[10];                       //Enough for typical float representation
+                snprintf(str, sizeof(str), "%.2f", batteryVoltageAvg);            
+                payload[index++] = strlen(str);    // Length of the string
+                memcpy(&payload[index], str, strlen(str));
+                index += payload[index - 1];
+
+                //Tariff Length
+                uint8_t tariff_len = strlen(connectionConfiguration.tariff_str);
+                ESP_LOGI(AC_CHARGE_TAG, "Tariff: %s (len=%d)", connectionConfiguration.tariff_str, tariff_len);
+                payload[index++] = tariff_len; 
+                memcpy(&payload[index], connectionConfiguration.tariff_str, tariff_len);
+                index += tariff_len;
+
+                //PMU Status
+                uint8_t pmu_status_len = 1;
+                ESP_LOGI(AC_CHARGE_TAG, "pmu_status_len:%d", pmuStatusFlag);
+                payload[index++] = pmu_status_len; 
+                payload[index++] = pmuStatusFlag;
+
+                // --- RFID1 ---
+                fetch_rfid_from_nvs();
+                uint8_t rfid1_len = strlen((char*)rfid_data.rfid_tag_nvs[0]);   // or store actual len when you save
+                payload[index++] = rfid1_len;
+                memcpy(&payload[index], rfid_data.rfid_tag_nvs[0], rfid1_len);
+                index += rfid1_len;
+
+                // --- RFID2 ---
+                uint8_t rfid2_len = strlen((char*)rfid_data.rfid_tag_nvs[1]);
+                payload[index++] = rfid2_len;
+                memcpy(&payload[index], rfid_data.rfid_tag_nvs[1], rfid2_len);
+                index += rfid2_len;
+
+                //---- AC charge controller Firmware -----
+                uint8_t ac_char_Con_firmware = strlen(FIRMWARE_VERSION);
+                payload[index++] = ac_char_Con_firmware;
+                memcpy(&payload[index], FIRMWARE_VERSION, ac_char_Con_firmware);
+                index += ac_char_Con_firmware;
+
+                //AC Charge Controller Internet Status 
+                uint8_t ac_char_Con_internet_len = 1;
+                payload[index++] = ac_char_Con_internet_len;
+                payload[index++] = connectedToSSID;
+                
+                //AC Charge Controller Google Ping Status 
+                uint8_t ac_char_Con_googlePin_len = 1;
+                payload[index++] = ac_char_Con_googlePin_len;
+                payload[index++] = googlePingFine;
+
+                //Ocpp Status
+                uint8_t ocpp_version_len = strlen(ocpp_data.version);
+                ESP_LOGI("Connect_Config_TAG", "OCPP Version: %s (len=%d)", ocpp_data.version, ocpp_version_len);
+                payload[index++] = ocpp_version_len; 
+                memcpy(&payload[index], ocpp_data.version, ocpp_version_len);
+                index += ocpp_version_len;
+
+                uint8_t ocppwebsocketConnection_len = 1;
+                ESP_LOGI("Connect_Config_TAG", "websocketConnection %d", ocpp_data.ocppWebsocketConnected);
+                payload[index++] = ocppwebsocketConnection_len; 
+                payload[index++] = ocpp_data.ocppWebsocketConnected; 
+
+                uint8_t ocppInternetConnection_len = 1;
+                ESP_LOGI("Connect_Config_TAG", "ocppInternetConnection %d", ocpp_data.ocppInternetConnected);
+                payload[index++] = ocppInternetConnection_len; 
+                payload[index++] = ocpp_data.ocppInternetConnected; 
+
+                uint8_t bootNotification_len = 1;
+                ESP_LOGI("Connect_Config_TAG", "Boot Notification %d", ocpp_data.bootNotificationReceived);
+                payload[index++] = bootNotification_len; 
+                payload[index++] = ocpp_data.bootNotificationReceived; 
+
+                // 🔥 Send the payload
+                rc = os_mbuf_append(ctxt->om, payload, index);
+                return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+            }
+            break;
+        }
+        
         default:
             break;
     }
@@ -1325,9 +1595,12 @@ int charging_session_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble_
                     {
                         ESP_LOGI(CHARGE_TAG, "\033[0;33mReceived STOP_CHARGING command\033[0m");
                         chargingSessionData.stopConnectorId = ctxt->om->om_data[1];
+                        ESP_LOGI(CHARGE_TAG,"\033[0;33m Start Charging at Connector %d\033[0m",chargingSessionData.connectorId);
                         ESP_LOGI(CHARGE_TAG,"\033[0;33m Stop Charging at Connector %d\033[0m",chargingSessionData.stopConnectorId);
-                        if(chargingSessionData.stopConnectorId == chargingSessionData.connectorId)
+                        if(chargingSessionData.stopConnectorId == 1 || chargingSessionData.stopConnectorId == 2){
+                            ESP_LOGI(CHARGE_TAG,"\033[0;33m Inside the Stop Charging if case\033[0m");
                             ReceivedStopFromBLE = true;
+                        }
                         else 
                             send_charging_session_notification_stop_charging(conn_handle, notify_charging_session_handle, STOP_CHARGING, 0);
                         break;

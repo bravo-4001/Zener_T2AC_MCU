@@ -74,19 +74,13 @@ void receive_can_message() {
                         break;
 
                     case 3:
-                        Data_Sensed_LLC.rcmu            = (rx_msg.data[1]) / 10.0f;
+                        Data_Sensed_LLC.rcmu            = (rx_msg.data[1])*2.0f;
                         Data_Sensed_LLC.ne_voltage      = (rx_msg.data[2]) / 10.0f;
                         Data_Sensed_LLC.cp_state        = rx_msg.data[3];
                         Data_Sensed_LLC.duty_cycle      = rx_msg.data[4];
                         Data_Sensed_LLC.connector_state = rx_msg.data[5];
                         Data_Sensed_LLC.instantaneous_power = ((rx_msg.data[6] << 8) | rx_msg.data[7]);
-                        // ESP_LOGI("CAN_RX","Seq3 → RCMU=%.1f, NE=%.1fV, CP=%d, Duty=%.1f, ConnState=%d, Power=%.1fW",
-                        //             Data_Sensed_LLC.rcmu,
-                        //             Data_Sensed_LLC.ne_voltage,
-                        //             Data_Sensed_LLC.cp_state,
-                        //             Data_Sensed_LLC.duty_cycle,
-                        //             Data_Sensed_LLC.connector_state,
-                        //             Data_Sensed_LLC.instantaneous_power);
+                        //ESP_LOGI("CAN_RX","Seq3 → RCMU=%.1f", Data_Sensed_LLC.rcmu);
                         Data_Sensed_LLC.llcDataStatus.seq3_received = true;
                         seq = 0;
                         break;

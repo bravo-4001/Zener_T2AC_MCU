@@ -35,7 +35,8 @@ OCPPControllerData ocpp_data = {
     .remoteStartStatusFromOCPPServerConn1 = false,
     .remoteStopStatusFromOCPPServerConn1 = false,
     .authorizedOCPPServerConn1 = false,
-    .ocppConnectorId = 1
+    .ocppConnectorId = 1,
+    .startTransactionValueSentToOCPP = false
 };
 
 void extractData(const char *data, int numArgs, ...) {
@@ -116,9 +117,9 @@ static void ocppUartCommTask(void *pvParameters) {
     while (true) {
         // UART reception and processing logic
         int length = 0;
-        uart_get_buffered_data_len(UART_NUM_2, (size_t*)&length);
+        uart_get_buffered_data_len(UART_NUM_2, (size_t*)&length);   //Get the Number of bytes in the buffer
         if (length > 0) {
-            const int rxBytes = uart_read_bytes(UART_NUM_2, UART2_data, sizeof(UART2_data) - 1, 100 / portTICK_PERIOD_MS);
+            const int rxBytes = uart_read_bytes(UART_NUM_2, UART2_data, sizeof(UART2_data) - 1, 200 / portTICK_PERIOD_MS); //200ms Waiting time
             if (rxBytes > 0) {
                 UART2_data[rxBytes] = 0;
                 if(msgProcessed.uart){
@@ -130,7 +131,7 @@ static void ocppUartCommTask(void *pvParameters) {
                     if(msgProcessed.conf)
                         process_uart_confirmation_msg(Data, MessageName);
                 }
-                else if (strcmp(Data, "") == 0 || ((strcmp(Data, "1") == 0 || strcmp(Data, "2") == 0) && (strcmp(MessageName, "MeterValues") == 0 || strcmp(MessageName, "StartTransaction") == 0 || strcmp(MessageName, "ChangeAvailability") == 0 || strcmp(MessageName, "StatusNotification") == 0)))
+                else if (strcmp(Data, "") == 0 || ((strcmp(Data, "1") == 0 || strcmp(Data, "2") == 0) && (strcmp(MessageName, "MeterValues") == 0 || strcmp(MessageName, "StartTransaction") == 0 || (strcmp(MessageName, "ChangeAvailability") == 0 && ((strcmp(Data, "1") == 0) || (strcmp(Data, "2") == 0))) || strcmp(MessageName, "StatusNotification") == 0)))
                 {
                     if(msgProcessed.req)
                         process_uart_req_msg(Data, MessageName);

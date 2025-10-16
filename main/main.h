@@ -22,6 +22,9 @@
 #include "host/ble_hs.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "driver/adc.h"
+#include "esp_adc_cal.h"
+#include "esp_adc/adc_oneshot.h"
 #include <esp_http_client.h>
 #include "esp_wifi.h"
 #include "esp_event.h"
@@ -40,20 +43,24 @@
 #include "../components/wifi_mgr/wifi_storage.h"
 #include "../components/TimestampUtils/timestampUtils.h"
 
+#define BATTERY_VOLTAGE_CUTOFF   (float)9.0
+#define FIRMWARE_VERSION          "1.0.1"
+
 //GPIO definitions used in the project 
-#define EMERGENCY_STOP_PRESS GPIO_NUM_2
-#define INTERNET_LED GPIO_NUM_21
-#define SUPPLY_LED GPIO_NUM_22
-#define CS_GUNB_LED GPIO_NUM_5
-#define FAULT_GUNB_LED GPIO_NUM_4
-#define CS_GUNA_LED GPIO_NUM_26
-#define FAULT_GUNA_LED GPIO_NUM_25
+#define EMERGENCY_STOP_PRESS    GPIO_NUM_2
+#define INTERNET_LED            GPIO_NUM_21
+#define SUPPLY_LED              GPIO_NUM_22
+#define CS_GUNB_LED             GPIO_NUM_5
+#define FAULT_GUNB_LED          GPIO_NUM_4
+#define CS_GUNA_LED             GPIO_NUM_26
+#define FAULT_GUNA_LED          GPIO_NUM_25
+#define GPIO_BATTERY            GPIO_NUM_18         // Configure as Digital Output 
 
 ////UART Variables defintion -- For RFID  
 #define EM18_UART_PORT  UART_NUM_1
 #define EM18_UART_TXD   -1                   // Not used
 #define EM18_UART_RXD   GPIO_NUM_19         // Connect EM-18 TX here
-#define BUF_SIZE 128
+#define BUF_SIZE        128
 
 //UART Variables defintion -- For OCPP Communication
 #define OCPP_UART_PORT UART_NUM_2
@@ -79,9 +86,9 @@
 // ---------- thresholds (example, can adjust to IEC spec) ----------
 #define GRID_VOLTAGE_MIN    180.0f   // volts
 #define GRID_VOLTAGE_MAX    280.0f
-//#define GRID_CURRENT_MAX    32.0f    // amps
-#define NE_VOLTAGE_MAX      10.0f    // volts
-#define RCMU_CURRENT_MAX    30.0f    // mA
+//#define GRID_CURRENT_MAX  32.0f    //amps
+#define NE_VOLTAGE_MAX      10.0f    //volts
+#define RCMU_CURRENT_MAX    30.0f    //mA
 
 extern TaskHandle_t can_task_handle;
 extern TaskHandle_t main_task_handle;
@@ -166,11 +173,17 @@ extern bool energyDataSavedCore0;
 extern char errorCode[8][90];
 extern char connectorStatus[7][25];
 extern bool resetSentForSyncToOcpp;
+extern bool espResetAfterInternetConnectionChanged;
 
 extern float energy_read;
 extern float sessionWh;
 extern uint8_t testCounterCAN;
 extern bool bleInitiated;
+extern bool resetReceived ;
+
+extern float batteryVoltageValuefloat;
+extern float batteryVoltageAvg;
+extern float grid_max_current;
 
 //Enums Definition
 typedef uint8_t faultStatusEnum;
@@ -246,6 +259,7 @@ enum{
     DISABLED = 1,
     ENABLED = 2
 };
+extern statusEnum pmuStatusFlag;
 
 typedef uint8_t meterTypeEnum;
 enum{

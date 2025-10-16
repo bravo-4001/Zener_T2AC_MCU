@@ -73,6 +73,7 @@ typedef struct {
     bool remoteStartStatusFromOCPPServerConn1;
     bool remoteStopStatusFromOCPPServerConn1;
     bool authorizedOCPPServerConn1;
+    bool startTransactionValueSentToOCPP;
 } OCPPControllerData;
 extern OCPPControllerData ocpp_data;
 

@@ -130,6 +130,9 @@ void process_uart_req_msg(const char *Data, const char *MessageName){
         {
             //Process Meter Values Message
             ESP_LOGI(MCU_COMM_TAG,"Processing Meter Values Message: %s\n", Data);
+            //data.statusNotification_1 = 0; //Reset Status Notification to allow sending Status Notification again if required during charging
+            //ESP_LOGI("Main", "\x1b[36mdata.statusNotification_1 in Meter Values %d\x1b[0m", data.statusNotification_1);
+            
             char conId[3];
             extractData(Data,1,conId);
             uint8_t localNum = atoi(conId);

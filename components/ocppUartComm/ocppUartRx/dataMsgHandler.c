@@ -89,6 +89,7 @@ void process_uart_data_msg(const char *Data, const char *MessageName){
         case DATA_RESET:
             // Process Reset message
             ESP_LOGI(MCU_COMM_TAG, "Processing Reset message: %s", Data);
+            resetSentForSyncToOcpp = true;
             data.reset = 0;
             cnf.reset = FORM_MSG;
             break;
@@ -282,11 +283,28 @@ void process_uart_data_msg(const char *Data, const char *MessageName){
         case DATA_CHANGEAVAILABILITY:
             //Process Change Availability 
             ESP_LOGI(MCU_COMM_TAG, "Processing Change Availability  message: %s", Data);
+            //Updated Code on 14/10/2025
+            //1) Change Availability - "Status" & "ConnectorId"
+            // char change_status[15];
+            // char connector_Id[3];
+            // extractData(Data,2,change_status,connector_Id);
+
+            // if(strcmp(connector_Id,"1") && strcmp(change_status,"Operative"))
+            //     changeAvailabiltyFromServer1 = OPERATIVE;
+            // else if(strcmp(connector_Id,"1") && strcmp(change_status,"Inoperative"))
+            //     changeAvailabiltyFromServer1 = INOPERATIVE;
+            // else if(strcmp(connector_Id,"2") && strcmp(change_status,"Operative"))
+            //     changeAvailabiltyFromServer2 = OPERATIVE;
+            // else if(strcmp(connector_Id,"2") && strcmp(change_status,"Inoperative"))
+            //     changeAvailabiltyFromServer2 = INOPERATIVE;
             break;
 
         case DATA_RSSI:
             //Process Change Availability 
             ESP_LOGI(MCU_COMM_TAG, "Processing RSSI message: %s", Data);
+            //data.statusNotification_1 = 0;
+            //ESP_LOGI("Main", "\x1b[36mdata.statusNotification_1 in RSSI Data %d\x1b[0m", data.statusNotification_1);
+            
             char rssiString[3];
             extractData(Data,1,rssiString);
             

@@ -162,6 +162,16 @@ static struct ble_gatt_svc_def ble_service[] = {
                 .val_handle = &notify_limit_Setting_handle,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
             },
+            {
+                .uuid = UUID_DECLARE(LLC_DATA_CHR),
+                .access_cb = restricted_access_svr,
+                .flags = BLE_GATT_CHR_F_READ,
+            },
+            {
+                .uuid = UUID_DECLARE(AC_CHARGE_CON_CHR),
+                .access_cb = restricted_access_svr,
+                .flags = BLE_GATT_CHR_F_READ,
+            },
             {0} // ✅ Add this line to terminate the characteristics list
         }
     },
@@ -365,6 +375,10 @@ void ble_app_advertise(uint8_t own_addr_type) {
         ESP_LOGE("BLE", "Serial number too short for scan response name");
         return;
     }
+
+    // ✅ Set GAP device name (iOS will respect this)
+    ble_svc_gap_device_name_set(formatted_name);
+
     // ✅ Device Name in Scan Response (truncated)
     scan_rsp_fields.name = (uint8_t *)formatted_name;
     scan_rsp_fields.name_len = strlen(formatted_name);
@@ -382,7 +396,7 @@ void ble_app_advertise(uint8_t own_addr_type) {
         ESP_LOGE("BLE", "Failed to set scan response data: %d", rc);
         return;
     }
-
+    
     // Start advertising
     struct ble_gap_adv_params adv_params = {
         .conn_mode = BLE_GAP_CONN_MODE_UND,

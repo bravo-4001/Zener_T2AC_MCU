@@ -124,7 +124,6 @@ void check_data_message_to_send(){
     else if(data.statusNotification_1 == FORM_MSG){
         if(new_status == AVAILABLE){
             message_length = snprintf(msg, sizeof(msg), STATUS_NOTIFICATION,connectorStatus[0],errorCode[0],1);
-            //ESP_LOGI("Ocpp", "Available Msg formed and is %s",msg);
         }
         else if(new_status == PREPARING)
             message_length = snprintf(msg, sizeof(msg), STATUS_NOTIFICATION,connectorStatus[5],errorCode[0],1);
@@ -137,6 +136,7 @@ void check_data_message_to_send(){
         else if(new_status == UNAVAILABLE)
             message_length = snprintf(msg, sizeof(msg), STATUS_NOTIFICATION,connectorStatus[1],errorCode[0],1);
         data.statusNotification_1 = TX_MSG;
+        ESP_LOGI("Main","\x1b[36mEntered into Status Notification TX Message\x1b[0m");
     }
     else if(data.statusNotification_2 == FORM_MSG){
         if(new_status == AVAILABLE)
@@ -169,7 +169,7 @@ void check_data_message_to_send(){
         message_length = snprintf(msg, sizeof(msg),START_TRANSACTION_DATA,energy_read
                                     ,(startTranConnector == 1)? 1 : 2);
         ESP_LOGI(MCU_COMM_TAG,"Sending Start Transaction");
-        data.startTransaction = TX_MSG;
+        data.startTransaction = TX_MSG;  
     }
     else if(data.meterValue == FORM_MSG){
         load_session_energy_from_nvs(&energy_read);
@@ -260,7 +260,11 @@ void ocpp_uart_transmission(void){
             data.statusNotification_2 = (data.statusNotification_2 == TX_MSG)? 0 : data.statusNotification_2;
             data.changeAvailability_1 = (data.changeAvailability_1 == TX_MSG)? 0 : data.changeAvailability_1;
             data.changeAvailability_2 = (data.changeAvailability_2 == TX_MSG)? 0 : data.changeAvailability_2;
-            data.startTransaction = (data.startTransaction == TX_MSG)? 0 : data.startTransaction;
+           // data.startTransaction = (data.startTransaction == TX_MSG)? 0 : data.startTransaction;
+            if(data.startTransaction == TX_MSG){
+                data.startTransaction = 0;
+                ocpp_data.startTransactionValueSentToOCPP = true;
+            }
             data.meterValue = (data.meterValue == TX_MSG)? 0 : data.meterValue;
             
             /* Clear req flag*/

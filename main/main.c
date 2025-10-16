@@ -104,6 +104,7 @@ bool offlinePinReceived = false;
 //Boolean Variables for OCPP Controller 
 bool authorizeConfirmationAcceptedFromOCPPServer = false;
 bool resetSentForSyncToOcpp = false;
+bool espResetAfterInternetConnectionChanged = false;
 
 //Variable for changeAvailability
 changeAvalabilityEnum changeAvailabiltyFromServer1 = OPERATIVE;
@@ -135,6 +136,10 @@ char dateTimeValue[80];
 char dateTimeValueIPC[80];
 char dateTimeValueCore1[80];
 
+static int gridOutCounter = 0;   // counts how long grid has been out of range
+bool levelGPIO = false;
+
+
 //Global Variable to have status value in OCPP
 //connector_status_t globalConnectorStatus;
 connector_status_t prev_status = UNAVAILABLE;
@@ -142,6 +147,18 @@ connector_status_t new_status = UNAVAILABLE;
 faultDescriptionEnum faultReason = NO_FAULT;
 unavail_reason_t unavailReason = UNAV_NONE;
 StopReasonAC stopReason;
+
+//Battery Voltage Calibration Settings 
+static esp_adc_cal_characteristics_t adc1_chars;
+int batteryVoltageValueInt;
+float batteryVoltageValuefloat = 0.0f;
+float batteryVoltageAvg = 0.0f;
+float batteryVoltageSum = 0.0f;
+static bool gridOut15Min = false;
+bool resetReceived = false;
+
+//PMU Status Flag 
+statusEnum pmuStatusFlag = DISABLED;
 
 //We have initialized the structure with some Dummy Values
 firstTimeData_t firstTimeConfigData = {
@@ -239,9 +256,11 @@ static uint8_t calculate_min_gun_current_online(void);
 bool charger_mode_determination(chargerModeEnum value);
 void compute_LED_status(connector_status_t conStatus, const LLC_Data_t *s);
 void charging_session_info_ble();
+void ADCInit();
+bool should_charge_battery(float batteryVoltage, LLC_Data_t s);
 //------------------------------- Declare Functions - END --------------------------------------- 
 
-// --------------- Static Inline Functions to Check certain conditions-START -----------------
+// --------------- Static Inline Functions to Check certain conditions-START --------------------
 static inline bool is_grid_voltage_out_of_range(float v) {
     return (v < GRID_VOLTAGE_MIN || v > GRID_VOLTAGE_MAX);
 }
@@ -296,7 +315,7 @@ static inline bool can_start_charging(bool fault,
     if (!fault &&
         avail &&
         auth &&
-        ((prev_status == PREPARING && (llc_data->phaseA_current > 2.0f || llc_data->phaseB_current > 2.0f || llc_data->phaseC_current > 2.0f))
+        ((prev_status == PREPARING && (llc_data->phaseA_current >= 2.0f || llc_data->phaseB_current >= 2.0f || llc_data->phaseC_current >= 2.0f))
         || prev_status == CHARGING))
 
     {
@@ -337,9 +356,10 @@ static inline bool can_become_preparing(bool auth,
         avail &&
         (auth || llc_data->cp_state == CP_STATE_B || llc_data->cp_state == CP_STATE_C || llc_data->cp_state == CP_STATE_D) &&
         ((prev == AVAILABLE || prev == PREPARING)) && 
-        (llc_data->phaseA_current < 2.0f &&
+        ((llc_data->phaseA_current < 2.0f &&
          llc_data->phaseB_current < 2.0f &&
-         llc_data->phaseC_current < 2.0f))
+         llc_data->phaseC_current < 2.0f) || 
+        (securitySetting.chargerMode == ONLINE && ocpp_data.startTransactionValueSentToOCPP == false)))
     {
         return true;   // ✅ all conditions satisfied → PREPARING
     }
@@ -406,7 +426,6 @@ static bool IRAM_ATTR core_timer_callback(gptimer_handle_t timer,
     return true; // Keep the alarm running (auto-reload)
 }
 
-
 /**
  * @brief Main task
  * 
@@ -419,11 +438,60 @@ static void main_task(void *arg)
     int countPrep = 0;
     int counterOcpp = 0;
     int counterNotify = 0;
+    uint8_t counterBatt = 0;
+    uint8_t OnesecCounter = 0;
+    uint8_t statusNotificationCounter = 0;
+    // static int gridOutCounter = 0;   // counts how long grid has been out of range
+    // bool levelGPIO = false;
+    //ADC Initialization inside main Task and then waiting in the while (1)
+    ADCInit();
 
     while (1) 
     {
         // Block until ISR sends notification
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        //Grid Out Condition 
+        if(firstTimeConfigData.noOfPhases == SINGLE_PHASE_AC)
+        {
+            if(is_grid_voltage_out_of_range(Data_Sensed_LLC_Core0.phaseA_voltage)) {
+                gridOutCounter++;
+                if(gridOutCounter >= 9000) 
+                {                                   // 15 minutes continuous out of range
+                    gridOut15Min = true;
+                    gridOutCounter = 0;        // reset after event
+                }
+            } 
+            else {
+                gridOutCounter = 0;   // reset if grid is back in range
+                gridOut15Min = false;
+            }
+        }
+        else if(firstTimeConfigData.noOfPhases == THREE_PHASE_AC) 
+        {
+            // --- Three phase (all must be out of range) ---
+            if(is_grid_voltage_out_of_range(Data_Sensed_LLC_Core0.phaseA_voltage) &&
+            is_grid_voltage_out_of_range(Data_Sensed_LLC_Core0.phaseB_voltage) &&
+            is_grid_voltage_out_of_range(Data_Sensed_LLC_Core0.phaseC_voltage)) 
+            {
+                gridOutCounter++;
+                if(gridOutCounter >= 9000) {
+                    gridOut15Min = true;
+                    gridOutCounter = 0;
+                }
+            }else 
+            {
+                gridOutCounter = 0;
+                gridOut15Min = false;
+            }
+        }
+
+        //---------------- Battery Voltage Calculation - START --------------------
+        batteryVoltageValueInt = adc1_get_raw(ADC1_CHANNEL_7);
+        //ESP_LOGI("Main","The Value of Raw value at ADC is : %d",batteryVoltageValueInt);
+        batteryVoltageValuefloat = (0.02)*(float)esp_adc_cal_raw_to_voltage((uint32_t)batteryVoltageValueInt, &adc1_chars);    //Return in mV
+        //ESP_LOGI("Main","The Value of Float value at ADC is : %.2f",batteryVoltageValuefloat);
+        //---------------- Battery Voltage Calculation - END ------------------------
 
         //Mutex to take data from RFID into the main task
         if(xSemaphoreTake(rfid_handle, pdMS_TO_TICKS(0)) == pdTRUE) 
@@ -483,29 +551,51 @@ static void main_task(void *arg)
         }else {
            ESP_LOGE("MUTEX", "Timeout: Couldn't take mutex for IPC copy Inside CAN handle core0");
         }
-        
+      
+        OnesecCounter++;
+        if(OnesecCounter >= 10) // Every 1 seconds
+        {
+            batteryVoltageAvg = batteryVoltageSum/OnesecCounter;
+            OnesecCounter = 0;
+            batteryVoltageSum = 0;
+            //Logic Function for GPIO Battery Control 
+           // ESP_LOGI("Main","Average Value %0.2f",batteryVoltageAvg);
+            levelGPIO = should_charge_battery(batteryVoltageAvg,Data_Sensed_LLC_Core0);
+            //ESP_LOGI("Main","Level of GPIO %d",levelGPIO);
+            gpio_set_level(GPIO_BATTERY,levelGPIO);
+        }
+        else{
+           batteryVoltageSum =  batteryVoltageSum + batteryVoltageValuefloat;
+        }
+
         if(resetSentForSyncToOcpp == false)
         {
             data.reset = FORM_MSG;
-            resetSentForSyncToOcpp = true;
+        }
+
+        if(espResetAfterInternetConnectionChanged == true && (new_status == AVAILABLE || new_status == UNAVAILABLE))
+        {
+            esp_restart();
         }
 
         // ESP_LOGI("CAN_RX", "Currents: A=%.1f, B=%.1f, C=%.1f",
         //             Data_Sensed_LLC_Core0.phaseA_current,
         //             Data_Sensed_LLC_Core0.phaseB_current,
         //             Data_Sensed_LLC_Core0.phaseC_current);
+        // ESP_LOGI("CAN_RX", "\033[0;34m NE Voltage  %.1f\033[0m", Data_Sensed_LLC_Core0.ne_voltage);
+        // ESP_LOGI("CAN_RX", "\033[0;34m RCMU Current %.1f\033[0m", Data_Sensed_LLC_Core0.rcmu);
         //ESP_LOGI("Main", "\033[0;34mRfid Swipe Count value at CORE 0 %d\033[0m", rfid_swipe_count_core0);
         //ESP_LOGI("Main", "\033[0;34mIn CORE 0 RFID Tag set to: %s\033[0m", rfid_data.rfid_tag[0]);
         // ESP_LOGI("Main","The value of energyDataSavedCore0 %d",energyDataSavedCore0);
         // ESP_LOGI("Main","The value of saveEnergyDataCore0 %d",saveEnergyDataCore0);
 
         if(saveEnergyDataCore0 == true && energyDataSavedCore0 == false){
-           //ESP_LOGW("Main","The value of energyPerMinute %.2f",Data_Sensed_LLC_Core0.energyPerMinute);
+           ESP_LOGW("Main","The value of energyPerMinute %.2f",Data_Sensed_LLC_Core0.energyPerMinute);
             if(new_status == CHARGING){
-                sessionWh += Data_Sensed_LLC_Core0.energyPerMinute;
+            sessionWh += Data_Sensed_LLC_Core0.energyPerMinute;
             load_session_energy_from_nvs(&energy_read);
             energy_read += Data_Sensed_LLC_Core0.energyPerMinute;
-            //ESP_LOGI("Main","The value of sessionWh %.2f",sessionWh);
+            ESP_LOGI("Main","The value of sessionWh %.2f",sessionWh);
             save_session_energy_to_nvs(energy_read);
             }
             energyDataSavedCore0 = true;
@@ -529,8 +619,8 @@ static void main_task(void *arg)
         //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++  
         if(rfidTagConfiguration1ON && strcmp(rfid_data.rfid_tag[0],"") != 0 && rfid_swipe_count_core0 == 1)
         {
-            ESP_LOGW("Main","The value in Local Core 0 RFID is %s",rfid_data.rfid_tag[0]);
-            ESP_LOGW("Main","The value in Local Core 0 Swipe Count is %d",rfid_swipe_count_core0);
+            //ESP_LOGW("Main","The value in Local Core 0 RFID is %s",rfid_data.rfid_tag[0]);
+            //ESP_LOGW("Main","The value in Local Core 0 Swipe Count is %d",rfid_swipe_count_core0);
             config_rfid_system(rfid_data.rfid_tag[0],1);
 
             uint8_t saved = save_rfid_to_nvs(0); 
@@ -544,8 +634,8 @@ static void main_task(void *arg)
         }
         else if(rfidTagConfiguration2ON && strcmp(rfid_data.rfid_tag[1],"") != 0 && rfid_swipe_count_core0 == 1)
         {
-            ESP_LOGW("Main","The value in Local Core 0 RFID 2 is %s",rfid_data.rfid_tag[1]);
-            ESP_LOGW("Main","The value in Local Core 0 Swipe Count 2 is %d",rfid_swipe_count_core0);
+            //ESP_LOGW("Main","The value in Local Core 0 RFID 2 is %s",rfid_data.rfid_tag[1]);
+            //ESP_LOGW("Main","The value in Local Core 0 Swipe Count 2 is %d",rfid_swipe_count_core0);
             config_rfid_system(rfid_data.rfid_tag[1],2);
 
             uint8_t saved = save_rfid_to_nvs(1);   // ✅ save only index 1
@@ -585,15 +675,17 @@ static void main_task(void *arg)
                                               auth, available, fault,
                                               prev_status);
 
-        ESP_LOGI("Main","New Status is %d",new_status);
+        //ESP_LOGI("Main","New Status is %d",new_status);
         //ESP_LOGI("Main","RFID swipe Count at Core 0 is %d",rfid_swipe_count_core0);
 
-        ESP_LOGW("Main","Data_StatusNotification %d",data.statusNotification_1); 
-        if ((new_status != prev_status) && (data.statusNotification_1 == 0)){
+        //ESP_LOGW("Main","Data_StatusNotification %d",data.statusNotification_1); 
+        if ((new_status != prev_status) && (data.statusNotification_1 == 0 || data.statusNotification_1 == TX_MSG)){
             //Trigger Status Notification for OCPP Controller
-            ESP_LOGE("Main","Entered into Form Message in main"); 
-            if(securitySetting.chargerMode == ONLINE)
+            if(securitySetting.chargerMode == ONLINE){
+                ESP_LOGI("Main","\x1b[36mEntered into Form Message in main\x1b[0m");
+                ESP_LOGI("Main","\x1b[36mChange from Prev Status %d != New Status %d\x1b[0m",prev_status,new_status); 
                 data.statusNotification_1 = FORM_MSG;
+            }
             prev_status = new_status;
         }
 
@@ -624,6 +716,7 @@ static void main_task(void *arg)
             ocpp_data.remoteStartStatusFromOCPPServerConn1 = false;
             ocpp_data.authorizedOCPPServerConn1 = false;
             ocpp_data.remoteStopStatusFromOCPPServerConn1 = false;
+            ocpp_data.startTransactionValueSentToOCPP = false;
             decrementRFIDswipecountCore0 = false;
             resetRFIDSwipeCountCore0 = true;
             if(rfidTag0ReceivedCore0 == false)
@@ -632,7 +725,7 @@ static void main_task(void *arg)
                 rfidTag1ReceivedCore0 = true;
         }
         else {
-            ESP_LOGI("Main","enteredFinishingFirstTime set to false in else");
+            //ESP_LOGI("Main","enteredFinishingFirstTime set to false in else");
             enteredFinishingFirstTime = false;
             fiveSecPassInFinishState = false;
         }
@@ -646,11 +739,13 @@ static void main_task(void *arg)
             else if(countPrep==3000){
                 fiveSecPassInPreparingState = true;
                 ocpp_data.remoteStartStatusFromOCPPServerConn1 = false;
+                ocpp_data.authorizedOCPPServerConn1 = false;
                 rfid_swipe_count_core0 = 0;
                 resetRFIDSwipeCountCore0 = true;
                 countPrep = 0;
             }
             sessionWh = 0.0;
+            ESP_LOGI("Preparing","Made Session Log hours 0.0");
         }
         else{
             fiveSecPassInPreparingState = false;
@@ -669,7 +764,7 @@ static void main_task(void *arg)
             
         //Glow the LEDs 
         compute_LED_status(new_status,&Data_Sensed_LLC_Core0);
-    
+       
         //-------------- BLE Indication to Mobile App - START ---------------------
         //1) Indicate the Wifi Scanning, No of Access Points to the BLE App
         if(indicateToBLEScanDone){
@@ -678,6 +773,7 @@ static void main_task(void *arg)
             indicateToBLEScanDone = 0;
         }
         //2) Periodically Notify the Mobile App every 5 seconds when charging is started via BLE
+        
         /**
          * @brief 
          * 1. This condition runs only when BLE is connected and notification for Charging sessiomn service 
@@ -697,7 +793,7 @@ static void main_task(void *arg)
         
         //3) Here we Notify the Mobile App when the Stop Charging has been received and charging has been stopped
         if(indicateStopToBLE){
-            ESP_LOGD("Main","Stop Notification to BLE");
+            ESP_LOGI("Main","Stop Notification to BLE");
             send_charging_session_notification_stop_charging(conn_handle, notify_charging_session_handle, STOP_CHARGING, 1);
             ReceivedStopFromBLE = false;
             indicateStopToBLE = 0;
@@ -705,6 +801,7 @@ static void main_task(void *arg)
 
         //4) Nofication to the Mobile App when the Start Charging has been received from Offline Pin.
         if(notifyBLEstartOffline == 1 && global_conn_handle != BLE_HS_CONN_HANDLE_NONE){
+            ESP_LOGI("Main","Start Notification to BLE");
             send_charging_session_notification_other(conn_handle, notify_charging_session_handle, CHARGING_PIN, 1);
             notifyBLEstartOffline = 0;
         }
@@ -717,20 +814,25 @@ static void main_task(void *arg)
         // ----------------- CALCULATION OF GUN PER PHASE CURRENT - START ----------------
         if(securitySetting.chargerMode == OFFLINE){
             connectorConfiguration.gun_per_phase_current = calculate_min_gun_current_offline();
-            grid_max_current = (1.2*connectorConfiguration.gun_per_phase_current); 
-            // ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
-            //             connectorConfiguration.gun_per_phase_current, grid_max_current);
+            grid_max_current = (1.3*connectorConfiguration.gun_per_phase_current); 
+           // ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
+                     //  connectorConfiguration.gun_per_phase_current, grid_max_current);
         }
         else if(securitySetting.chargerMode == ONLINE){
             connectorConfiguration.gun_per_phase_current = calculate_min_gun_current_online();
-            grid_max_current = (1.2*connectorConfiguration.gun_per_phase_current); 
-            // ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
-            //             connectorConfiguration.gun_per_phase_current, grid_max_current);
+            grid_max_current = (1.3*connectorConfiguration.gun_per_phase_current); 
+            //ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
+                        //connectorConfiguration.gun_per_phase_current, grid_max_current);
         }
         // ----------------- CALCULATION OF GUN PER PHASE CURRENT - END ---------------------
 
         if(canStatusCore0 == false)
-            ESP_LOGI("Main","CAN is Faulty");
+            ESP_LOGE("Main","CAN is Faulty");
+
+        //Reset ESP32 if charger Mode command then restart the charger 
+        if(resetReceived == true && ((new_status == AVAILABLE || new_status == UNAVAILABLE))){
+            esp_restart();
+        }
     }
 }
 
@@ -760,6 +862,7 @@ static void gpio_init(void)
     // Optional: Set initial level LOW or HIGH
     gpio_set_level(INTERNET_LED, 0);
 
+
     // 3. Configure SUPPLY_LED as output
     gpio_config_t output_conf2 = {
         .pin_bit_mask = (1ULL << SUPPLY_LED),
@@ -772,6 +875,7 @@ static void gpio_init(void)
 
     // Optional: Set initial level LOW or HIGH
     gpio_set_level(SUPPLY_LED, 0);  
+
 
     // 4. Configure  as output
     gpio_config_t output_conf3 = {
@@ -798,6 +902,7 @@ static void gpio_init(void)
 
     // Optional: Set initial level LOW or HIGH
     gpio_set_level(CS_GUNB_LED, 0);  
+    //gpio_set_level(CS_GUNB_LED, 1);  
 
         // 6. Configure SUPPLY_LED as output
     gpio_config_t output_conf5 = {
@@ -824,6 +929,20 @@ static void gpio_init(void)
 
     // Optional: Set initial level LOW or HIGH
     gpio_set_level(CS_GUNA_LED, 0);  // Set LED OFF initially
+    //gpio_set_level(CS_GUNA_LED, 1);  // Set LED OFF initially
+
+
+    //8. Configure GPIO_BATTERY as output
+    gpio_config_t output_conf7 = {
+        .pin_bit_mask = (1ULL << GPIO_BATTERY),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE  // Not used for output
+    };
+    gpio_config(&output_conf7);
+
+    gpio_set_level(GPIO_BATTERY,0);     //Set Initially Off 
 }
 
 /**
@@ -865,6 +984,37 @@ static void gptimer_init_and_start(gptimer_handle_t *timer,
     ESP_ERROR_CHECK(gptimer_start(*timer));
 }
 
+
+bool should_charge_battery(float batteryVoltage, LLC_Data_t s) 
+{
+    static bool preValue = false;
+    if(firstTimeConfigData.noOfPhases == SINGLE_PHASE_AC){
+        if((batteryVoltage >= BATTERY_VOLTAGE_CUTOFF) && 
+           is_grid_voltage_in_range(s.phaseA_voltage)) {
+            preValue = true;
+            return true;  // charge
+        }
+        else if((batteryVoltage < BATTERY_VOLTAGE_CUTOFF) || gridOut15Min) {
+            preValue = false;
+            return false; // stop charging
+        }
+    }
+    else if(firstTimeConfigData.noOfPhases == THREE_PHASE_AC){
+        if((batteryVoltage >= BATTERY_VOLTAGE_CUTOFF) &&
+           is_grid_voltage_in_range(s.phaseA_voltage) &&
+           is_grid_voltage_in_range(s.phaseB_voltage) &&
+           is_grid_voltage_in_range(s.phaseC_voltage)) {
+            preValue = true;
+            return true;
+        }
+        else if((batteryVoltage < BATTERY_VOLTAGE_CUTOFF) || gridOut15Min) {
+            preValue = false;
+            return false;
+        }
+    }
+
+    return preValue; // default
+}
 
 // ---------- minimal helper implementations (illustrative) for Fault Determination ----------
 /**
@@ -917,26 +1067,33 @@ bool check_grid_voltage_fault(const LLC_Data_t *s,
                    gridFaultyCounter = 0;
                 }
             }
-        }
-        else if (phaseType == SINGLE_PHASE_AC && status != CHARGING){
-            if(is_grid_voltage_out_of_range(s->phaseA_voltage)){
-            gridFaultyCounter++;
-            if(gridFaultyCounter > 10){
-                gridStatusFine = false;
+            else {
                 gridFaultyCounter = 0;
             }
         }
-    }
-        else if (phaseType == THREE_PHASE_AC && status == CHARGING){
-            if(is_grid_voltage_out_of_range(s->phaseA_voltage) || 
-                is_grid_voltage_out_of_range(s->phaseB_voltage) || 
-                is_grid_voltage_out_of_range(s->phaseC_voltage)){
-                    gridFaultyCounter++;
-                    if(gridFaultyCounter > 600){
-                        gridStatusFine = false;
-                        gridFaultyCounter = 0;
-                    }
+        else if (phaseType == SINGLE_PHASE_AC && status != CHARGING){   
+            if(is_grid_voltage_out_of_range(s->phaseA_voltage)){
+                gridFaultyCounter++;
+                if(gridFaultyCounter > 10){
+                    gridStatusFine = false;
+                    gridFaultyCounter = 0;
                 }
+            }
+            else {
+                gridFaultyCounter = 0;
+            }
+        }
+        else if (phaseType == THREE_PHASE_AC && status == CHARGING){
+            if(is_grid_voltage_out_of_range(s->phaseA_voltage) || is_grid_voltage_out_of_range(s->phaseB_voltage) || is_grid_voltage_out_of_range(s->phaseC_voltage)){
+                gridFaultyCounter++;
+                if(gridFaultyCounter > 600){
+                    gridStatusFine = false;
+                    gridFaultyCounter = 0;
+                }
+            }
+            else {
+                gridFaultyCounter = 0;
+            }
         }
         else if(phaseType == THREE_PHASE_AC && status != CHARGING){
             if(is_grid_voltage_out_of_range(s->phaseA_voltage) || 
@@ -947,9 +1104,13 @@ bool check_grid_voltage_fault(const LLC_Data_t *s,
                         gridStatusFine = false;
                         gridFaultyCounter = 0;
                     }
-                }
             }
+            else {
+                gridFaultyCounter = 0;
+            }
+        }
     }
+    
     else {
         if (phaseType == SINGLE_PHASE_AC){
             if (is_grid_voltage_in_range(s->phaseA_voltage)){
@@ -958,6 +1119,9 @@ bool check_grid_voltage_fault(const LLC_Data_t *s,
                    gridStatusFine = true;
                    gridFineCounter = 0;
                 }
+            }
+            else{
+                gridFineCounter = 0;
             }
         }
         else if (phaseType == THREE_PHASE_AC){
@@ -969,6 +1133,9 @@ bool check_grid_voltage_fault(const LLC_Data_t *s,
                    gridStatusFine = true;
                    gridFineCounter = 0;
                 }
+            }
+            else{
+                gridFineCounter = 0;
             }
         }
     }
@@ -990,7 +1157,10 @@ bool check_grid_current_fault(const LLC_Data_t *s,
     static uint32_t gridcurrentFineCounter = 0;
     static bool gridCurrentFine = true; 
 
-    if (gridCurrentFine == true){
+    //ESP_LOGW("GRID", "GRIDcURRENTfINE vALUE %d",gridCurrentFine);
+    if (gridCurrentFine == true)
+    {
+        //ESP_LOGI("GRID", "Entered the First IF");
         if (phaseType == SINGLE_PHASE_AC){
             if ((s->phaseA_current) > grid_max_current){
                 gridcurrentFaultyCounter++;
@@ -1004,6 +1174,7 @@ bool check_grid_current_fault(const LLC_Data_t *s,
             if((s->phaseA_current) > grid_max_current|| 
                 (s->phaseB_current) > grid_max_current || 
                 (s->phaseC_current) > grid_max_current){
+                    ESP_LOGW("Fault", "Grid current exceeded limit! ""PhaseA=%.2f, PhaseB=%.2f, PhaseC=%.2f, Limit=%.2f",s->phaseA_current, s->phaseB_current, s->phaseC_current, grid_max_current);
                     gridcurrentFaultyCounter++;
                     if(gridcurrentFaultyCounter > 10){
                         gridCurrentFine = false;
@@ -1013,6 +1184,7 @@ bool check_grid_current_fault(const LLC_Data_t *s,
         }
     }
     else {
+       // ESP_LOGI("GRID", "Entered the First Else");
         if (phaseType == SINGLE_PHASE_AC){
             if ((s->phaseA_current) <= grid_max_current){
                 gridcurrentFaultyCounter++;
@@ -1026,15 +1198,17 @@ bool check_grid_current_fault(const LLC_Data_t *s,
             if((s->phaseA_current) <= grid_max_current && 
                 (s->phaseB_current) <= grid_max_current && 
                 (s->phaseC_current) <= grid_max_current){
+                    ESP_LOGW("Fault", "Grid current Under limit! ""PhaseA=%.2f, PhaseB=%.2f, PhaseC=%.2f, Limit=%.2f",s->phaseA_current, s->phaseB_current, s->phaseC_current, grid_max_current);
                     gridcurrentFaultyCounter++;
                     if(gridcurrentFaultyCounter > 10){
-                        gridCurrentFine = false;
+                        gridCurrentFine = true;
                         gridcurrentFaultyCounter = 0;
                 }
             }
         }
     }
 
+    //ESP_LOGW("GRID", "GRIDcURRENTfINE Returned %d",gridCurrentFine);
     return gridCurrentFine;
 }
 
@@ -1061,7 +1235,8 @@ bool check_ne_voltage_fault(const LLC_Data_t *s,
         if (is_ne_voltage_in_range(s->ne_voltage) || status == DISABLED){
             neFineCounter++;
             if (neFineCounter > 10){
-                neFine = false;
+                //neFine = false;
+                neFine = true;
                 neFineCounter = 0;
             }
         }
@@ -1093,7 +1268,8 @@ bool check_rcmu_current_fault(const LLC_Data_t *s,
         if (is_rcmu_current_in_range(s->rcmu) || status == DISABLED){
             rcmuFineCounter++;
             if (rcmuFineCounter > 10){
-                rcmuFine = false;
+                rcmuFine = true;
+                //rcmuFine = false;
                 rcmuFineCounter = 0;
             }
         }
@@ -1141,7 +1317,7 @@ bool check_cp_fault(const LLC_Data_t *s,connector_status_t status)
     // They retain their values between function calls (due to 'static').
     static uint32_t cpStateFaultyCounter = 0;
     static uint32_t cpStateFineCounter = 0;
-    static bool cpStateFine = true;                 //Fine
+    static bool cpStateFine = true;  //Fine
 
     if(cpStateFine == true){
         if ((s->cp_state == CP_STATE_E) || (s->cp_state == CP_STATE_A && status == CHARGING)){
@@ -1183,12 +1359,6 @@ connector_status_t compute_connector_status(const LLC_Data_t *s,
                                             bool fault,
                                             connector_status_t prev)
 {
-    ESP_LOGW("Value","Auth is %d", auth);
-    ESP_LOGW("Value","fault is %d", fault);
-    ESP_LOGW("Value","Available is %d", avail);
-    ESP_LOGW("Value","prev is %d", prev);
-    ESP_LOGW("Value","CP State is %d", s->cp_state);
-    ESP_LOGW("Value","enteredFinishingFirstTime is %d", enteredFinishingFirstTime);
 
     // ---------- 3. Available ----------
     if (can_become_available(auth,fault,avail,&Data_Sensed_LLC_Core0,prev,securitySetting.ftuMode,securitySetting.chargerMode))
@@ -1244,22 +1414,24 @@ bool determine_authentication_status()
    if(fault == true || available == false){
        //Reset The variables
        //....... To Do
+        ocpp_data.remoteStartStatusFromOCPPServerConn1 = false; //Added 16 Oct
         RFIDAuthenticationSuccessful = false;
         OTPAuthenticationSuccessful = false;
         offlineAuthenticationSuccess = false;
         userRFIDMatchSuccess = false;
         chargingSessionTerminated = false;
-        //ESP_LOGI("Auth","Entered in Fault 1 Case");
+        //ESP_LOGI("Auth","Entered Inside Fault == true case");
         return 0;
    }
 
-   //Catered for 5 mins Gun not plugged in 
+   //Catered for 5 mins Gun not plugged in Preparing State
    if(auth == true && fiveSecPassInPreparingState == true)
     {
-        ESP_LOGI("Auth","Five Minute Passed, Setting Authentication to Zero");
+        ESP_LOGE("Auth","Five Minute Passed, Setting Authentication to Zero");
+        ESP_LOGE("Auth","fiveSecPassInPreparingState set to true");
         //fiveSecPassInPreparingState = false;
-        ESP_LOGI("Auth","fiveSecPassInPreparingState set to true");
-        //ESP_LOGW("Auth","Rfid_tag Before memset %s",rfid_data.rfid_tag[0]);
+        OTPAuthenticationSuccessful = false;
+        RFIDAuthenticationSuccessful = false;
         memset(rfid_data.rfid_tag[0], 0, sizeof(rfid_data.rfid_tag[0])); 
         //ESP_LOGW("Auth","Rfid_tag After memset %s",rfid_data.rfid_tag[0]);
         return 0;
@@ -1336,7 +1508,7 @@ bool determine_authentication_status()
                 if(auth == false && offlinePinReceived == true)
                 {
                     OTPAuthenticationSuccessful = ((strcmp(securitySetting.offline_pin, offlinePinFromUser) == 0)) ? true : false;
-                    ESP_LOGI("Auth","\033[0;35mThe value of OTPAuthenticationSuccessful is %d\033[0m", OTPAuthenticationSuccessful);
+                    //ESP_LOGI("Auth","\033[0;35mThe value of OTPAuthenticationSuccessful is %d\033[0m", OTPAuthenticationSuccessful);
                     
                     if(OTPAuthenticationSuccessful)
                         notifyBLEstartOffline = 1;
@@ -1348,7 +1520,7 @@ bool determine_authentication_status()
                     offlineAuthenticationSuccess = RFIDAuthenticationSuccessful || OTPAuthenticationSuccessful;
                     //ESP_LOGI("Auth","\033[0;35mThe value of userRFIDMatchSuccess is %d\033[0m", userRFIDMatchSuccess);
                     //ESP_LOGI("Auth","\033[0;35mThe value of RFIDAuthenticationSuccessful is %d\033[0m", RFIDAuthenticationSuccessful);
-                    ESP_LOGI("Auth","\033[0;35mThe value of offlineAuthenticationSuccess is %d\033[0m", offlineAuthenticationSuccess);
+                    //ESP_LOGI("Auth","\033[0;35mThe value of offlineAuthenticationSuccess is %d\033[0m", offlineAuthenticationSuccess);
                     //ESP_LOGI("Value","Entered in else inside offlineAuthentication");    
                     return offlineAuthenticationSuccess;
                 }
@@ -1388,7 +1560,7 @@ bool determine_authentication_status()
                 }
             }
             else if((ocpp_data.remoteStartStatusFromOCPPServerConn1 || ocpp_data.authorizedOCPPServerConn1) && ocpp_data.remoteStopStatusFromOCPPServerConn1 == false){
-                //ESP_LOGI("Value","Entered in ONLINE Case -- 1");
+                ESP_LOGW("Value","Entered in ONLINE Case -- 1");
                 return 1;
             }
             else if(ocpp_data.remoteStopStatusFromOCPPServerConn1 == true){
@@ -1415,11 +1587,12 @@ bool determine_unavailability(bool availabilitySetByServer,   // 1 = available, 
                               unavail_reason_t *reason)
 {
     *reason = UNAV_NONE;   // default
+   // ESP_LOGI("Unavail","Vlaue of isOnline Mode %d",isOnlineMode);
 
     if (isOnlineMode) {
         // Case 1: Online + no websocket + no local cache
         if (!websocketConnected && !localListPresent) {
-            //ESP_LOGI("Avail","Unavailable due to websocket/locallist");
+     //       ESP_LOGI("Avail","Unavailable due to websocket/locallist");
             *reason = UNAV_NO_WS_NO_LOCAL;
             return false;               // unavailable
         }
@@ -1538,7 +1711,7 @@ float get_current_from_offline_power(const char *power_str, uint8_t phases, cons
         if(current>250.0)
             current = 250.0;
     }
-    else if (phases == 3) {
+    else if (phases == 2) {
         float Vavg = (data->phaseA_voltage + data->phaseB_voltage + data->phaseC_voltage) / 3.0f;
         current = power_W / (3.0f * Vavg);
     }
@@ -1557,7 +1730,7 @@ float get_current_from_online_power(float power, uint8_t phases, const LLC_Data_
         if(current>250.0)
             current = 250.0;
     }
-    else if (phases == 3) {
+    else if (phases == 2) {
         float Vavg = (data->phaseA_voltage + data->phaseB_voltage + data->phaseC_voltage) / 3.0f;
         current = power / (3.0f * Vavg);
     }
@@ -1575,11 +1748,11 @@ static uint8_t calculate_min_gun_current_offline(void)
     //ESP_LOGW("Main","Current from Rated Power %d",current_from_rated_power);
 
     // 2. From gunACurrent (string to float, then to uint8)
-    uint8_t gunA_I_uint = (uint8_t)string_to_current(limitConfigData.gunACurrent);
+    uint16_t gunA_I_uint = (uint8_t)string_to_current(limitConfigData.gunACurrent);
     //ESP_LOGW("Main","gunACurrent %d",gunA_I_uint);
 
     // 3. From offline power
-    uint8_t current_from_offline_power = (uint8_t)get_current_from_offline_power(
+    uint16_t current_from_offline_power = (uint8_t)get_current_from_offline_power(
         limitConfigData.gunAPower,
         firstTimeConfigData.noOfPhases,
         &Data_Sensed_LLC_Core0
@@ -1608,20 +1781,20 @@ static uint8_t calculate_min_gun_current_online(void)
     );
 
     // 2. From gunACurrent (string to float, then to uint8)
-    uint8_t gunA_I_uint = (uint8_t)string_to_current(limitConfigData.gunACurrent);
+    uint16_t gunA_I_uint = (uint8_t)string_to_current(limitConfigData.gunACurrent);
 
     // 3. From online GunACurrent (OCPP current limit directly)
-    uint8_t online_gunA_I_uint = (uint8_t)(ocpp_data.ocppGunACurrentLimit);
+    uint16_t online_gunA_I_uint = (uint8_t)(ocpp_data.ocppGunACurrentLimit);
 
     // 4. From offline power
-    uint8_t current_from_offline_power = (uint8_t)get_current_from_offline_power(
+    uint16_t current_from_offline_power = (uint8_t)get_current_from_offline_power(
         limitConfigData.gunAPower,
         firstTimeConfigData.noOfPhases,
         &Data_Sensed_LLC_Core0
     );
 
     // 5. From OCPP Power
-    uint8_t current_from_online_power = (uint8_t)get_current_from_online_power(
+    uint16_t current_from_online_power = (uint8_t)get_current_from_online_power(
         ocpp_data.ocppGunAPowerLimit,
         firstTimeConfigData.noOfPhases,
         &Data_Sensed_LLC_Core0
@@ -1784,6 +1957,13 @@ void charging_session_info_ble()
     notifyData[idx++] = 0x01;               //Length of Connector Id
     notifyData[idx++] = 1;                  //ConnectorId
 
+    
+    ESP_LOGI("BLE_NOTIFY", "\x1b[34m---- Charging Session Info ----\x1b[0m");   // Blue
+    ESP_LOGI("BLE_NOTIFY", "\x1b[35mConnector State: %d\x1b[0m", new_status);     // Pink
+    ESP_LOGI("BLE_NOTIFY", "\x1b[34mWebsocket Connected: %s\x1b[0m", 
+             ocpp_data.ocppWebsocketConnected ? "true" : "false");                // Blue
+    ESP_LOGI("BLE_NOTIFY", "\x1b[35mConnector ID: %d\x1b[0m", 1);                 // Pink
+
     if(new_status == CHARGING)
     {
         //1) Grid Voltage R     
@@ -1792,55 +1972,63 @@ void charging_session_info_ble()
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1];
+        ESP_LOGI("BLE_NOTIFY", "\x1b[34mGrid Voltage R: %s\x1b[0m", str);
 
         //2) Grid Voltage B
         snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseB_voltage);    
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1];
+        ESP_LOGI("BLE_NOTIFY", "\x1b[34mGrid Voltage Y: %s\x1b[0m", str);
 
         //3) Grid Voltage Y
         snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseC_voltage);
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1];
+        ESP_LOGI("BLE_NOTIFY", "\x1b[34mGrid Voltage B: %s\x1b[0m", str);
 
         //4) Grid Current R
         snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseA_current);
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1];
+        ESP_LOGI("BLE_NOTIFY", "\x1b[35mGrid Current R: %s\x1b[0m", str);
                 
         //5) Grid Current S
         snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseB_current);
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1];
+        ESP_LOGI("BLE_NOTIFY", "\x1b[35mGrid Current Y: %s\x1b[0m", str);
         
         //6) Grid Current T
         snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.phaseC_current);
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1];
+        ESP_LOGI("BLE_NOTIFY", "\x1b[35mGrid Current B: %s\x1b[0m", str);
         
         //7) Temperature
         snprintf(str, sizeof(str), "%d", Data_Sensed_LLC_Core0.temperature);
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1];
+        ESP_LOGI("BLE_NOTIFY", "\x1b[35m Temperature: %s\x1b[0m", str);
         
         //8)Energy Data
         snprintf(str, sizeof(str), "%.2f",sessionWh);
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1];
+        ESP_LOGI("BLE_NOTIFY", "\x1b[35mEnergy Data %s\x1b[0m", str);
         
         //9) Instantaneous Power
         snprintf(str, sizeof(str), "%.2f", Data_Sensed_LLC_Core0.instantaneous_power);
         notifyData[idx++] = strlen(str);                       // Length of the string
         memcpy(&notifyData[idx], str, strlen(str));
         idx += notifyData[idx - 1]; 
-        
+        ESP_LOGI("BLE_NOTIFY", "\x1b[35mPower: %s\x1b[0m", str);
     }
     send_data_notification(conn_handle, notify_charging_session_handle, notifyData, idx);
 }
@@ -1849,6 +2037,12 @@ void initialize_logging() {
     // Set the log level specifically for the UART_TAG
     esp_log_level_set(MCU_COMM_TAG, ESP_LOG_INFO);
     esp_log_level_set(TIME_TAG, ESP_LOG_INFO);
+}
+
+void ADCInit(void){
+    esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_12, ADC_WIDTH_BIT_12, 0, &adc1_chars);
+    ESP_ERROR_CHECK(adc1_config_width(ADC_WIDTH_BIT_12));
+    ESP_ERROR_CHECK(adc1_config_channel_atten(ADC1_CHANNEL_7, ADC_ATTEN_DB_12));
 }
 
 // Main Function
@@ -1873,7 +2067,6 @@ void app_main(void)
     
     //Load the First Time Configuration From NVS
     load_first_time_config_from_nvs();
-    strcpy(firstTimeConfigData.totalRatedPowerValue, "7.4");
 
     ble_init();  //✅ BLE always runs (pinned to Core 0)
 
@@ -2022,9 +2215,24 @@ void app_main(void)
             }
         }
     }
-    // while (1)
-    // {
-    //     ESP_LOGI("Main","Value of Counter is %d", testCounterCAN);
-    //     vTaskDelay(pdMS_TO_TICKS(5000)); //5s Delay
-    // }
+    while(1){
+        ESP_LOGI("Value","Auth is %d", auth);
+        ESP_LOGI("Value","fault is %d", fault);
+        // ESP_LOGI("Value","Available is %d", avail);
+        // ESP_LOGI("Value","prev is %d", prev);
+        // ESP_LOGI("Value","CP State is %d", s->cp_state);
+        ESP_LOGW("Value","enteredFinishingFirstTime is %d", enteredFinishingFirstTime);
+        ESP_LOGW("Main","The Value of OCPP Remote Start Authentication: %d",ocpp_data.remoteStartStatusFromOCPPServerConn1);
+        // ESP_LOGI("CAN_RX", "Voltages: A=%.1f, B=%.1f, C=%.1f",
+        //             Data_Sensed_LLC_Core0.phaseA_voltage,
+        //             Data_Sensed_LLC_Core0.phaseB_voltage,
+        //             Data_Sensed_LLC_Core0.phaseC_voltage);
+        // ESP_LOGW("Main","The Value of Int value at ADC is : %d",batteryVoltageValueInt);
+        // ESP_LOGW("Main","The Value of Float value at ADC is : %.2f",batteryVoltageValuefloat);
+        // ESP_LOGW("Main","Average Value %0.2f",batteryVoltageAvg);
+        // ESP_LOGW("Main","Level of GPIO %d",levelGPIO);
+        // ESP_LOGW("Main","GridOut Counter %d",gridOutCounter);
+        // ESP_LOGW("Main","The Value of GooglePinFlag is : %d",googlePingFine);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
 }

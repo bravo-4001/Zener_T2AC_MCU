@@ -27,6 +27,8 @@
 #define SECURITY_SETTING_CHR                0x0021  
 #define LIMIT_SETTING_CHR                   0x0018
 #define RFID_SETTING_CHR                    0x0022
+#define LLC_DATA_CHR                        0x0023
+#define AC_CHARGE_CON_CHR                   0x0024    
 
 //Command Byte for Restricted Access Service - Basic Configuration 
 #define SET_AUTH                            0x01
@@ -48,6 +50,7 @@
 #define SET_WEBSOCKET_COMMAND               0x02
 //Command Byte for Restricted Access Service - Limit Settings 
 #define SET_LIMITS                          0x01
+#define SET_POWER_LIMIT                     0x02
 //Command Byte for Restricted Access Service - Energy Data
 #define REQUEST_DATA                        0x01
 #define REQUEST_DAILY                       0x00
@@ -83,6 +86,13 @@
 #define CHARGING_PIN                        0x02 
 #define REQUEST_STATUS                      0x03
 #define STOP_CHARGING                       0x04
+
+
+//Command Bytes for Service Engineer Service 
+#define GET_LLC_DATA                        0x01
+#define GET_CONFIG_DATA                     0x02
+#define GET_OCPP_DATA                       0x03
+#define GET_AC_CHARGE_CON_DATA              0x04
 
 //Command Bytes for RFID Service 
 #define RFID_SET                            0x01
