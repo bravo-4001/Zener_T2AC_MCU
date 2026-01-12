@@ -44,7 +44,7 @@
 #include "../components/TimestampUtils/timestampUtils.h"
 
 #define BATTERY_VOLTAGE_CUTOFF   (float)9.0
-#define FIRMWARE_VERSION          "1.0.1"
+#define FIRMWARE_VERSION          "1.0.3"
 
 //GPIO definitions used in the project 
 #define EMERGENCY_STOP_PRESS    GPIO_NUM_2

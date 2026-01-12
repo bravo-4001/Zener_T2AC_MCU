@@ -201,6 +201,38 @@ void save_limit_setting_to_nvs(void)
     nvs_close(nvs_handle);
 }
 
+/*
+void save_Power_limit_setting_to_nvs(void)
+{
+    nvs_handle_t nvs_handle;
+    esp_err_t err = nvs_open("Power_Setting", NVS_READWRITE, &nvs_handle);
+    if (err != ESP_OK) return;
+
+    // Save gunAPower
+    err = nvs_set_str(nvs_handle, "gunAPower", limitConfigData.gunAPower);
+    if (err != ESP_OK) {
+        ESP_LOGE(SAVE_TAG, "Failed to save gunAPower: %s", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(SAVE_TAG, "gunAPower saved successfully");
+    }
+
+    // Save gunBPower
+    err = nvs_set_str(nvs_handle, "gunBPower", limitConfigData.gunBPower);
+    if (err != ESP_OK) {
+        ESP_LOGE(SAVE_TAG, "Failed to save gunBPower: %s", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(SAVE_TAG, "gunBPower saved successfully");
+    }
+
+    // Commit changes
+    err = nvs_commit(nvs_handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(SAVE_TAG, "Failed to commit limit settings: %s", esp_err_to_name(err));
+    }
+    nvs_close(nvs_handle);
+}
+*/
+
 //Create A function to Save the RFID Data into NVS
 int save_rfid_to_nvs(int index) {
     nvs_handle_t handle;

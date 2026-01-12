@@ -561,7 +561,7 @@ static void main_task(void *arg)
             //Logic Function for GPIO Battery Control 
            // ESP_LOGI("Main","Average Value %0.2f",batteryVoltageAvg);
             levelGPIO = should_charge_battery(batteryVoltageAvg,Data_Sensed_LLC_Core0);
-            //ESP_LOGI("Main","Level of GPIO %d",levelGPIO);
+           // ESP_LOGI("Main","Level of GPIO %d",levelGPIO);
             gpio_set_level(GPIO_BATTERY,levelGPIO);
         }
         else{
@@ -578,12 +578,6 @@ static void main_task(void *arg)
             esp_restart();
         }
 
-        // ESP_LOGI("CAN_RX", "Currents: A=%.1f, B=%.1f, C=%.1f",
-        //             Data_Sensed_LLC_Core0.phaseA_current,
-        //             Data_Sensed_LLC_Core0.phaseB_current,
-        //             Data_Sensed_LLC_Core0.phaseC_current);
-        // ESP_LOGI("CAN_RX", "\033[0;34m NE Voltage  %.1f\033[0m", Data_Sensed_LLC_Core0.ne_voltage);
-        // ESP_LOGI("CAN_RX", "\033[0;34m RCMU Current %.1f\033[0m", Data_Sensed_LLC_Core0.rcmu);
         //ESP_LOGI("Main", "\033[0;34mRfid Swipe Count value at CORE 0 %d\033[0m", rfid_swipe_count_core0);
         //ESP_LOGI("Main", "\033[0;34mIn CORE 0 RFID Tag set to: %s\033[0m", rfid_data.rfid_tag[0]);
         // ESP_LOGI("Main","The value of energyDataSavedCore0 %d",energyDataSavedCore0);
@@ -675,7 +669,7 @@ static void main_task(void *arg)
                                               auth, available, fault,
                                               prev_status);
 
-        //ESP_LOGI("Main","New Status is %d",new_status);
+        ESP_LOGI("Main","New Status is %d",new_status);
         //ESP_LOGI("Main","RFID swipe Count at Core 0 is %d",rfid_swipe_count_core0);
 
         //ESP_LOGW("Main","Data_StatusNotification %d",data.statusNotification_1); 
@@ -745,7 +739,7 @@ static void main_task(void *arg)
                 countPrep = 0;
             }
             sessionWh = 0.0;
-            ESP_LOGI("Preparing","Made Session Log hours 0.0");
+            //ESP_LOGI("Preparing","Made Session Log hours 0.0");
         }
         else{
             fiveSecPassInPreparingState = false;
@@ -815,14 +809,14 @@ static void main_task(void *arg)
         if(securitySetting.chargerMode == OFFLINE){
             connectorConfiguration.gun_per_phase_current = calculate_min_gun_current_offline();
             grid_max_current = (1.3*connectorConfiguration.gun_per_phase_current); 
-           // ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
-                     //  connectorConfiguration.gun_per_phase_current, grid_max_current);
+            // ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
+            //           connectorConfiguration.gun_per_phase_current, grid_max_current);
         }
         else if(securitySetting.chargerMode == ONLINE){
             connectorConfiguration.gun_per_phase_current = calculate_min_gun_current_online();
             grid_max_current = (1.3*connectorConfiguration.gun_per_phase_current); 
-            //ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
-                        //connectorConfiguration.gun_per_phase_current, grid_max_current);
+            // ESP_LOGI("GRID", "gun_per_phase_current = %d, grid_max_current = %.2f",
+            //             connectorConfiguration.gun_per_phase_current, grid_max_current);
         }
         // ----------------- CALCULATION OF GUN PER PHASE CURRENT - END ---------------------
 
@@ -993,10 +987,14 @@ bool should_charge_battery(float batteryVoltage, LLC_Data_t s)
            is_grid_voltage_in_range(s.phaseA_voltage)) {
             preValue = true;
             return true;  // charge
+            // preValue = false;
+            // return false;  // Not charge
         }
         else if((batteryVoltage < BATTERY_VOLTAGE_CUTOFF) || gridOut15Min) {
             preValue = false;
             return false; // stop charging
+            // preValue = true;
+            // return true;  // charge
         }
     }
     else if(firstTimeConfigData.noOfPhases == THREE_PHASE_AC){
@@ -1110,7 +1108,6 @@ bool check_grid_voltage_fault(const LLC_Data_t *s,
             }
         }
     }
-    
     else {
         if (phaseType == SINGLE_PHASE_AC){
             if (is_grid_voltage_in_range(s->phaseA_voltage)){
@@ -1702,18 +1699,20 @@ static float string_to_float(const char *power_str) {
 float get_current_from_offline_power(const char *power_str, uint8_t phases, const LLC_Data_t *data) {
     float power_W = string_to_float(power_str);   // kW
     float current  = 0.0f;
-    //ESP_LOGW("Main","The value of power_W is %.1f",power_W);
+    // ESP_LOGW("Main","The value of power_W is %.1f",power_W);
 
     if (phases == 1) {
         // Use phase A voltage by default (could be parameterized if needed)
         float V = data->phaseA_voltage;
-        current = power_W / V;
+        current = (power_W*1000.0)/ V;
         if(current>250.0)
             current = 250.0;
+        // ESP_LOGW("Main","Phase 1 The value of current is %.1f",current);    
     }
     else if (phases == 2) {
         float Vavg = (data->phaseA_voltage + data->phaseB_voltage + data->phaseC_voltage) / 3.0f;
-        current = power_W / (3.0f * Vavg);
+        current = (power_W*1000.0) / (3.0f * Vavg);
+        // ESP_LOGW("Main","Phase 2 The value of current is %.1f",current);
     }
 
     return roundf(current * 10.0f) / 10.0f;  // 1 decimal place
@@ -1726,13 +1725,15 @@ float get_current_from_online_power(float power, uint8_t phases, const LLC_Data_
     if (phases == 1) {
         // Use phase A voltage by default (could be parameterized if needed)
         float V = data->phaseA_voltage;
-        current = power / V;
+        current = (power*1000.0) / V;
         if(current>250.0)
             current = 250.0;
+        // ESP_LOGW("Main","Phase 1 The value of current from Online Power is %.1f",current);     
     }
     else if (phases == 2) {
         float Vavg = (data->phaseA_voltage + data->phaseB_voltage + data->phaseC_voltage) / 3.0f;
-        current = power / (3.0f * Vavg);
+        current = (power*1000.0) / (3.0f * Vavg);
+        // ESP_LOGW("Main","Phase 1 The value of current from Online Power is %.1f",current);     
     }
 
     return roundf(current * 10.0f) / 10.0f;  // 1 decimal place
@@ -1748,11 +1749,11 @@ static uint8_t calculate_min_gun_current_offline(void)
     //ESP_LOGW("Main","Current from Rated Power %d",current_from_rated_power);
 
     // 2. From gunACurrent (string to float, then to uint8)
-    uint16_t gunA_I_uint = (uint8_t)string_to_current(limitConfigData.gunACurrent);
-    //ESP_LOGW("Main","gunACurrent %d",gunA_I_uint);
+    uint16_t gunA_I_uint = string_to_current(limitConfigData.gunACurrent);
+   // ESP_LOGW("Main","gunACurrent %d",gunA_I_uint);
 
     // 3. From offline power
-    uint16_t current_from_offline_power = (uint8_t)get_current_from_offline_power(
+    uint16_t current_from_offline_power = get_current_from_offline_power(
         limitConfigData.gunAPower,
         firstTimeConfigData.noOfPhases,
         &Data_Sensed_LLC_Core0
@@ -1779,26 +1780,31 @@ static uint8_t calculate_min_gun_current_online(void)
         firstTimeConfigData.noOfPhases,
         firstTimeConfigData.totalRatedPowerValue
     );
+    // ESP_LOGW("Main","Current from Rated Power %d",current_from_rated_power);
 
     // 2. From gunACurrent (string to float, then to uint8)
-    uint16_t gunA_I_uint = (uint8_t)string_to_current(limitConfigData.gunACurrent);
+    uint16_t gunA_I_uint = string_to_current(limitConfigData.gunACurrent);
+    // ESP_LOGW("Main","gunACurrent %d",gunA_I_uint);
 
     // 3. From online GunACurrent (OCPP current limit directly)
     uint16_t online_gunA_I_uint = (uint8_t)(ocpp_data.ocppGunACurrentLimit);
+    // ESP_LOGW("Main","online_gunA_I_uint %d",online_gunA_I_uint);
 
     // 4. From offline power
-    uint16_t current_from_offline_power = (uint8_t)get_current_from_offline_power(
+    uint16_t current_from_offline_power = get_current_from_offline_power(
         limitConfigData.gunAPower,
         firstTimeConfigData.noOfPhases,
         &Data_Sensed_LLC_Core0
     );
+    // ESP_LOGW("Main","current_from_offline_power %d",current_from_offline_power);
 
     // 5. From OCPP Power
-    uint16_t current_from_online_power = (uint8_t)get_current_from_online_power(
+    uint16_t current_from_online_power = get_current_from_online_power(
         ocpp_data.ocppGunAPowerLimit,
         firstTimeConfigData.noOfPhases,
         &Data_Sensed_LLC_Core0
     );
+    // ESP_LOGW("Main","current_from_online_power %d",current_from_online_power);
 
     // Take minimum of all five
     uint8_t min_current = current_from_rated_power;
@@ -2221,12 +2227,17 @@ void app_main(void)
         // ESP_LOGI("Value","Available is %d", avail);
         // ESP_LOGI("Value","prev is %d", prev);
         // ESP_LOGI("Value","CP State is %d", s->cp_state);
-        ESP_LOGW("Value","enteredFinishingFirstTime is %d", enteredFinishingFirstTime);
-        ESP_LOGW("Main","The Value of OCPP Remote Start Authentication: %d",ocpp_data.remoteStartStatusFromOCPPServerConn1);
-        // ESP_LOGI("CAN_RX", "Voltages: A=%.1f, B=%.1f, C=%.1f",
-        //             Data_Sensed_LLC_Core0.phaseA_voltage,
-        //             Data_Sensed_LLC_Core0.phaseB_voltage,
-        //             Data_Sensed_LLC_Core0.phaseC_voltage);
+        // ESP_LOGW("Value","enteredFinishingFirstTime is %d", enteredFinishingFirstTime);
+        // ESP_LOGW("Main","The Value of OCPP Remote Start Authentication: %d",ocpp_data.remoteStartStatusFromOCPPServerConn1);
+        // ESP_LOGI("Limit", "Limit Current Gun A: %s",limitConfigData.gunACurrent);
+        // ESP_LOGI("Limit", "Limit Current Gun B: %s",limitConfigData.gunBCurrent);
+        // ESP_LOGI("Limit", "Limit Power Gun A: %s",limitConfigData.gunAPower);
+        // ESP_LOGI("Limit", "Limit Power Gun B: %s",limitConfigData.gunBPower);
+    
+        // ESP_LOGI("CAN_RX", "Currents: A=%.1f, B=%.1f, C=%.1f",
+        //             Data_Sensed_LLC_Core0.phaseA_current,
+        //             Data_Sensed_LLC_Core0.phaseB_current,
+        //             Data_Sensed_LLC_Core0.phaseC_current);
         // ESP_LOGW("Main","The Value of Int value at ADC is : %d",batteryVoltageValueInt);
         // ESP_LOGW("Main","The Value of Float value at ADC is : %.2f",batteryVoltageValuefloat);
         // ESP_LOGW("Main","Average Value %0.2f",batteryVoltageAvg);

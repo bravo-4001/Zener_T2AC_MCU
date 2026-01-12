@@ -171,20 +171,22 @@ void check_data_message_to_send(){
         ESP_LOGI(MCU_COMM_TAG,"Sending Start Transaction");
         data.startTransaction = TX_MSG;  
     }
-    else if(data.meterValue == FORM_MSG){
+    else if(data.meterValue == FORM_MSG)
+    {
         load_session_energy_from_nvs(&energy_read);
-        if (firstTimeConfigData.noOfPhases == SINGLE_PHASE_AC)
+        if (firstTimeConfigData.noOfPhases == SINGLE_PHASE_AC){
             message_length = snprintf(msg, sizeof(msg),METER_VALUE_DATA_SINGLE,
-                sessionWh, 
+                energy_read, 
                 Data_Sensed_LLC_Core0.instantaneous_power, 
                 Data_Sensed_LLC_Core0.temperature, 
                 Data_Sensed_LLC_Core0.phaseA_voltage, 
                 Data_Sensed_LLC_Core0.phaseA_current, 
                 meterValueConnector);
+        }
         else if (firstTimeConfigData.noOfPhases == THREE_PHASE_AC)
         {
                 message_length = snprintf(msg, sizeof(msg),METER_VALUE_DATA_THREE,
-                sessionWh,
+                energy_read,
                 Data_Sensed_LLC.instantaneous_power,
                 Data_Sensed_LLC.temperature,
                 Data_Sensed_LLC.phaseA_voltage,

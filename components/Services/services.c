@@ -1056,41 +1056,41 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
         {
             if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR)
             {
-                //load_config_from_nvs();
+                load_limit_setting_from_nvs();
                 uint8_t index = 0;
                 // Log reading
                 ESP_LOGI("Limit_Settings", "Reading LIMIT_SETTING_CHR for conn_handle=%d", conn_handle);
 
                 //Number of Connectors 
                 uint8_t num_connector_len = 1;
-                ESP_LOGI("Limit_Settings", "Number of Connectors: %d", firstTimeConfigData.num_connector);
+                ESP_LOGI("Limit_Settings", "Reading Number of Connectors: %d", firstTimeConfigData.num_connector);
                 payload[index++] = num_connector_len;
                 payload[index++] = firstTimeConfigData.num_connector;
                 
                 //Limit - Gun A Current
                 uint8_t gunACurrent_len = strlen(limitConfigData.gunACurrent);
-                ESP_LOGI("Limit_Settings", "Gun A Current: %s (len=%d)", limitConfigData.gunACurrent, gunACurrent_len);
+                ESP_LOGI("Limit_Settings", "Reading Gun A Current: %s (len=%d)", limitConfigData.gunACurrent, gunACurrent_len);
                 payload[index++] = gunACurrent_len;
                 memcpy(&payload[index], limitConfigData.gunACurrent, gunACurrent_len);
                 index += gunACurrent_len;
 
                 //Limit - Gun A Power
                 uint8_t gunAPower_len = strlen(limitConfigData.gunAPower);
-                ESP_LOGI("Limit_Settings", "Gun A Power: %s (len=%d)", limitConfigData.gunAPower, gunAPower_len);
+                ESP_LOGI("Limit_Settings", "Reading Gun A Power: %s (len=%d)", limitConfigData.gunAPower, gunAPower_len);
                 payload[index++] = gunAPower_len;
                 memcpy(&payload[index], limitConfigData.gunAPower, gunAPower_len);
                 index += gunAPower_len;
 
                 //Limit - Gun B Current
                 uint8_t gunBCurrent_len = strlen(limitConfigData.gunBCurrent);
-                ESP_LOGI("Limit_Settings", "Gun B Current: %s (len=%d)", limitConfigData.gunBCurrent, gunBCurrent_len);
+                ESP_LOGI("Limit_Settings", "Reading Gun B Current: %s (len=%d)", limitConfigData.gunBCurrent, gunBCurrent_len);
                 payload[index++] = gunBCurrent_len;
                 memcpy(&payload[index], limitConfigData.gunBCurrent, gunBCurrent_len);
                 index += gunBCurrent_len;
 
                 //Limit - Gun B Power
                 uint8_t gunBPower_len = strlen(limitConfigData.gunBPower);
-                ESP_LOGI("Limit_Settings", "Gun B Power: %s (len=%d)", limitConfigData.gunBPower, gunBPower_len);
+                ESP_LOGI("Limit_Settings", "Reading Gun B Power: %s (len=%d)", limitConfigData.gunBPower, gunBPower_len);
                 payload[index++] = gunBPower_len;
                 memcpy(&payload[index], limitConfigData.gunBPower, gunBPower_len);
                 index += gunBPower_len;
@@ -1117,13 +1117,15 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                         uint8_t Gun_A_current_length = data[index++];
                         memcpy(limitConfigData.gunACurrent, &data[index], Gun_A_current_length);
                         limitConfigData.gunACurrent[Gun_A_current_length] = '\0';  // Null-terminate the string
+                        ESP_LOGI("Limit-Tag", "Writing Gun_A_current Limit = %s", limitConfigData.gunACurrent);
                         index += Gun_A_current_length;
 
                         // Gun B Current
                         uint8_t Gun_B_current_length = data[index++];
                         memcpy(limitConfigData.gunBCurrent, &data[index], Gun_B_current_length);
                         limitConfigData.gunBCurrent[Gun_B_current_length] = '\0';  // Null-terminate the string
-
+                        ESP_LOGI("Limit-Tag", "Writing gunBCurrent Limit = %s", limitConfigData.gunBCurrent);
+                        
                         save_limit_setting_to_nvs();
                         send_config_status_notification(conn_handle, notify_limit_Setting_handle, SET_LIMITS, 1);
                     }else {
@@ -1140,12 +1142,14 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                         uint8_t Gun_A_power_length = data[index++];
                         memcpy(limitConfigData.gunAPower, &data[index], Gun_A_power_length);
                         limitConfigData.gunAPower[Gun_A_power_length] = '\0';  // Null-terminate the string
+                        ESP_LOGI("Limit-Tag", "Writing gunAPower Limit = %s", limitConfigData.gunAPower);
                         index += Gun_A_power_length;
 
                         // Gun B Current
                         uint8_t Gun_B_power_length = data[index++];
                         memcpy(limitConfigData.gunBPower, &data[index], Gun_B_power_length);
                         limitConfigData.gunBPower[Gun_B_power_length] = '\0';  // Null-terminate the string
+                        ESP_LOGI("Limit-Tag", "Writing gunBPower Limit = %s", limitConfigData.gunBPower);
 
                         save_limit_setting_to_nvs();
                         send_config_status_notification(conn_handle, notify_limit_Setting_handle, SET_POWER_LIMIT, 1);
@@ -1159,7 +1163,7 @@ int restricted_access_svr(uint16_t conn_handle, uint16_t attr_handle, struct ble
                 }
                 return 0;
             }
-                break;
+            break;
         }
 
         case LLC_DATA_CHR : 

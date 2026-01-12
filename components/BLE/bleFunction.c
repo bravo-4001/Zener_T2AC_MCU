@@ -9,8 +9,6 @@ bool ble_is_connected = false;
 //Variables for WiFi Service 
 uint8_t password_index = 0;
 uint8_t ssid_index = 0;
-// bool notify_wifi_state = false;
-// bool notify_indicate_enabled = false;
 wifi_ap_record_t ap_info_display[1];
 uint16_t conn_handle;
 bool notify_ready = true;
