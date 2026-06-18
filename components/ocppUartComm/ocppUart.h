@@ -34,7 +34,7 @@
 #define CONNECTION_TIMEOUT_DATA     "ConnectionTimeout:%d\r\n"
 #define DEFAULT_NETWORK             "DefaultNetwork:%s,%s\r\n"
 #define URL_DATA                    "URL:%s,%s,%s,%d\r\n"
-#define BOOTNOTIFICATION_DATA       "BootNotification:ZT-EVC-T2AC,Zenergize\r\n"
+#define BOOTNOTIFICATION_DATA       "BootNotification:ZT-EVC-T2AC,Zenergize,%s\r\n"
 #define STATUS_NOTIFICATION         "StatusNotification:%s,%s,%d\r\n"
 #define CHANGEAVAILABILITY_DATA     "ChangeAvailability:%s,%d\r\n"
 #define START_TRANSACTION_DATA      "StartTransaction:%.1f,%d\r\n"
@@ -43,7 +43,8 @@
 
 //Hard Coded Data for Initial IMplementation
 #define OCPP_PROTOCOL               "16"
-#define CONNECTION_TIMEOUT           (int)300
+//#define CONNECTION_TIMEOUT         (int)300
+#define CONNECTION_TIMEOUT           (int)45
 
 /* Transmission related variables*/
 extern char msg[300];

@@ -44,7 +44,7 @@
 #include "../components/TimestampUtils/timestampUtils.h"
 
 #define BATTERY_VOLTAGE_CUTOFF   (float)9.0
-#define FIRMWARE_VERSION          "1.0.3"
+#define FIRMWARE_VERSION          "1.0.4"
 
 //GPIO definitions used in the project 
 #define EMERGENCY_STOP_PRESS    GPIO_NUM_2
@@ -170,7 +170,7 @@ extern bool saveEnergyDataCore0;
 
 extern bool energyDataSavedCore0;
 
-extern char errorCode[8][90];
+extern char errorCode[9][90];
 extern char connectorStatus[7][25];
 extern bool resetSentForSyncToOcpp;
 extern bool espResetAfterInternetConnectionChanged;
@@ -214,6 +214,8 @@ enum{
     FAULT_RCMU_I,
     FAULT_NE_V,
     FAULT_GRID_I,
+    //EV DISCONNECT CASE 
+    FAULT_EV_DISCONNECT
 };
 extern faultDescriptionEnum faultReason;
 

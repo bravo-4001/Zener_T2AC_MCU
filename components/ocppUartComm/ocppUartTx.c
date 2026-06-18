@@ -118,7 +118,7 @@ void check_data_message_to_send(){
         data.url = TX_MSG;
     }
     else if(data.bootNotification == FORM_MSG){
-        message_length = snprintf(msg, sizeof(msg), BOOTNOTIFICATION_DATA);
+        message_length = snprintf(msg, sizeof(msg),BOOTNOTIFICATION_DATA,firstTimeConfigData.serialNumber);
         data.bootNotification = TX_MSG;
     }
     else if(data.statusNotification_1 == FORM_MSG){
